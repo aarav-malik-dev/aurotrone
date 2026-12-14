@@ -1,5 +1,3 @@
-# OCR for a scan or a photo, Hindi and English. Runs on a free GitHub runner because the hub has no
-# tesseract. Input: a public URL to the file. Output: one artifact holding the text and a searchable PDF.
 name: ocr
 on:
   workflow_dispatch:
@@ -19,7 +17,13 @@ jobs:
       - name: fetch the input
         run: |
           mkdir -p in out
-          curl -fsSL --max-time 120 "${{ inputs.url }}" -o "in/$(basename '${{ inputs.url }}' | tr -cd 'A-Za-z0-9._-')"
+          url="${{ inputs.url }}"
+          name="$(basename "$url" | tr -cd 'A-Za-z0-9._-')"
+          code=$(curl -sS -L --max-time 120 -o "in/$name" -w '%{http_code}' "$url" || echo 000)
+          if [ "$code" != "200" ]; then
+            echo "::error::input link failed with HTTP $code. A hub /f/ link is single use and expires in minutes: if the hub restarted between minting and this run the link is dead, so mint a fresh one and dispatch again. url=$url"
+            exit 1
+          fi
           ls -la in
       - name: read the text
         run: |
