@@ -2,7 +2,7 @@
 // for Arow. The id is the only thing in the URL and it is random, so an endpoint can be handed out
 // without handing out the hub token.
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { touchState } from './state.js';
-const DEFAULT_BASE = 'http://localhost:8787';
+const DEFAULT_BASE = 'http://sg-sgp06.altare.global:25619';
 const DATA = () => process.env.HUB_DATA || '/home/container/data';
 const HM = () => path.join(DATA(), 'hubmem');
 const FILE = () => path.join(HM(), 'webhooks.json');

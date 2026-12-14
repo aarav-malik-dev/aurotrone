@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { PWDIR } from './browser.js';
+import { connected as googleConnected, account as googleAccount, send as googleSend } from './google.js';
 
 const ADDR = /^[^\s@<>,;:"']+@[^\s@<>,;:"']+\.[A-Za-z]{2,}$/;
 const BAD_HDR = /[\r\n]/;
@@ -122,27 +123,44 @@ export function buildMessage({ from, to, subject, text, replyTo = '', inReplyTo 
 
 export async function sendEmail(args = {}) {
   const c = mailConfig();
-  if (!mailReady(c)) {
-    return 'unavailable: the hub has no mailbox configured yet (it needs HUB_MAIL_FROM, HUB_MAIL_HOST and a mailpass entry in the vault). Nothing was sent.';
+  // The Gmail API is the first route now: the hub's own Google account already has the send scope, so a
+  // send needs no SMTP host and no app password. SMTP stays as the fallback for a hub with no Google
+  // connection, and the two never both run for one send.
+  const viaGoogle = googleConnected();
+  if (!viaGoogle && !mailReady(c)) {
+    return 'unavailable: the hub has no mailbox configured yet. Connect Google (data/googleoauth.json) or set HUB_MAIL_FROM, HUB_MAIL_HOST and a mailpass entry in the vault. Nothing was sent.';
   }
   const to = (Array.isArray(args.to) ? args.to : String(args.to || '').split(/[,;]/)).map((s) => String(s).trim()).filter(Boolean);
   if (!to.length) return 'error: no recipient';
   if (to.length > 10) return 'error: ' + to.length + ' recipients is too many for one send; send to at most 10';
   for (const a of to) if (!ADDR.test(a)) return 'error: "' + a.slice(0, 60) + '" does not look like an email address';
   if (!String(args.text || args.body || '').trim()) return 'error: the message body is empty';
+  const subject = String(args.subject || '');
+  if (viaGoogle) {
+    const sent = [];
+    for (const one of to) {
+      try {
+        const out = await googleSend({ to: one, subject: subject || '(no subject)', body: String(args.text || args.body) });
+        sent.push(out);
+      } catch (e) {
+        return 'error: the Gmail API did not take it: ' + String(e.message || e).slice(0, 200) + (sent.length ? ' (already sent to ' + sent.length + ' of ' + to.length + ')' : '') + '. Nothing else was attempted.';
+      }
+    }
+    return 'sent from ' + (googleAccount() || 'the hub Gmail') + ' to ' + to.join(', ') + ' over the Gmail API (subject: ' + (subject || '(none)') + ')\n' + sent.join('\n');
+  }
   let data;
-  try { data = buildMessage({ from: c.from, to, subject: String(args.subject || ''), text: args.text || args.body, replyTo: args.reply_to || '' }); }
+  try { data = buildMessage({ from: c.from, to, subject, text: args.text || args.body, replyTo: args.reply_to || '' }); }
   catch (e) { return 'error: ' + e.message; }
   const r = await smtpSend({ host: c.host, port: c.port, secure: c.secure, user: c.user, pass: c.pass, from: c.from, to, data });
   if (!r.ok) return 'error: the mail server did not take it: ' + r.note + ' | server said: ' + r.log.slice(-3).join(' / ').slice(0, 200);
-  return 'sent from ' + c.from + ' to ' + to.join(', ') + ' (subject: ' + (args.subject || '(none)') + ')';
+  return 'sent from ' + c.from + ' to ' + to.join(', ') + ' (subject: ' + (subject || '(none)') + ')';
 }
 
 export const MAIL_TOOLS = [{
   type: 'function',
   function: {
     name: 'send_email',
-    description: 'Send a plain-text email from the hub\'s own mailbox over SMTP. Needs the hub mailbox to be configured; if it is not, it says so instead of pretending.',
+    description: 'Send a plain-text email as the hub\'s own Gmail, over the Google API when Google is connected, or over SMTP when a hub mailbox is configured instead. If neither is set up it says so instead of pretending.',
     parameters: {
       type: 'object',
       properties: {

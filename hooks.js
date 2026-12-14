@@ -2,6 +2,7 @@
 // Deliberately not a tool the model can add on its own: a hook runs a shell command, so only the owner's
 // own words (through the admin tools) put one there.
 import fs from 'node:fs'; import path from 'node:path'; import { execFile } from 'node:child_process'; import { touchState } from './state.js';
+import { wrap as sandboxWrap } from './sandbox.js';
 const DATA = () => process.env.HUB_DATA || '/home/container/data';
 const HM = () => path.join(DATA(), 'hubmem');
 const FILE = () => path.join(HM(), 'hooks.json');
@@ -32,8 +33,13 @@ export async function runHooks(event, payload = {}) {
   const hits = listHooks().filter((h) => h.event === event);
   const done = [];
   for (const h of hits) {
-    const r = await new Promise((res) => execFile('/bin/sh', ['-c', h.cmd], {
-      cwd: process.env.HUB_WORK || '/home/container/work', timeout: 20000, maxBuffer: 1e6,
+    // A hook is a shell command, so it goes through the same Landlock wrapper as run_shell and code_run.
+    // Before this it was a bare /bin/sh -c with the work dir as cwd, which meant a hook could read
+    // /home/container/keys while run_shell could not - the boundary had a door in it.
+    const root = process.env.HUB_WORK || '/home/container/work';
+    const w = sandboxWrap(h.cmd, root);
+    const r = await new Promise((res) => execFile(w.file, w.args, {
+      cwd: w.cwd, timeout: 20000, maxBuffer: 1e6,
       env: { ...process.env, AROW_EVENT: event, AROW_PAYLOAD: JSON.stringify(payload).slice(0, 4000) },
     }, (e, so, se) => res({ code: e?.code ?? 0, out: (String(so) + String(se)).trim().slice(-1500) })));
     try { fs.appendFileSync(LOG(), JSON.stringify({ ts: new Date().toISOString(), id: h.id, event, code: r.code, out: r.out.slice(0, 500) }) + '\n'); } catch {}

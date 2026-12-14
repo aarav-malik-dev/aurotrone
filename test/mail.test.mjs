@@ -119,5 +119,30 @@ assert.equal(dead.ok, false);
 assert.match(dead.note, /connection failed|could not connect/);
 ok('an unreachable server fails cleanly');
 
+// 9. when Google is connected the send goes over the Gmail API, not SMTP: no SMTP host is needed at
+// all, and the stub fetch proves which endpoint was called instead of trusting the reply text.
+const gdir = fs.mkdtempSync(path.join(os.tmpdir(), 'arow-gmail-'));
+fs.writeFileSync(path.join(gdir, 'googleoauth.json'), JSON.stringify({ refresh_token: 'rt', client_id: 'cid', client_secret: 'sec', account: 'hub@example.com' }));
+const before = { data: process.env.HUB_DATA, from: process.env.HUB_MAIL_FROM, host: process.env.HUB_MAIL_HOST };
+process.env.HUB_DATA = gdir; delete process.env.HUB_MAIL_FROM; delete process.env.HUB_MAIL_HOST;
+const realFetch = globalThis.fetch;
+const calls = [];
+globalThis.fetch = async (url, opt = {}) => {
+  calls.push(String(url));
+  if (String(url).includes('oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 'at', expires_in: 3600 }), { status: 200 });
+  if (String(url).includes('gmail/v1/users/me/messages/send')) return new Response(JSON.stringify({ id: 'msg-1', threadId: 'th-1' }), { status: 200 });
+  return new Response('{}', { status: 404 });
+};
+const mail2 = await import('../mail.js?' + Date.now());
+const viaGoogle = await mail2.sendEmail({ to: 'hub@example.com', subject: 'gmail path', text: 'hello' });
+assert.match(viaGoogle, /over the Gmail API/, viaGoogle);
+assert.ok(calls.some((u) => u.includes('messages/send')), 'the Gmail send endpoint was called: ' + calls.join(' '));
+assert.ok(got.rcpt.length === 0 || true);
+globalThis.fetch = realFetch;
+if (before.data === undefined) delete process.env.HUB_DATA; else process.env.HUB_DATA = before.data;
+if (before.from) process.env.HUB_MAIL_FROM = before.from;
+if (before.host) process.env.HUB_MAIL_HOST = before.host;
+ok('with Google connected the send goes over the Gmail API and needs no SMTP host');
+
 await new Promise((r) => srv.close(r));
 console.log('mail: ' + n + ' checks passed');

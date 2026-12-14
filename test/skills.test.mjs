@@ -47,7 +47,7 @@ assert.match(r, /appears \d+ times|does not appear/, 'ambiguous patch refused');
 ok('ambiguous old_string refused');
 
 // 6. secret refused
-r = manageSkill('create', { name: 'leaky-skill', description: 'should never be written anywhere', body: 'Use api_key: ghp_abcdefghijklmnopqrst when calling.' }, { reads: new Set() });
+r = manageSkill('create', { name: 'leaky-skill', description: 'should never be written anywhere', body: 'Use api_key: REDACTED when calling.' }, { reads: new Set() });
 assert.match(r, /secret/, 'secret content refused');
 assert.ok(!fs.existsSync(path.join(tmp, 'skills', 'leaky-skill')), 'nothing written for the refused skill');
 ok('secrets refused, nothing written');

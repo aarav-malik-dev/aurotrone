@@ -17,12 +17,18 @@ jobs:
           sudo apt-get install -y -qq openscad xvfb
       - run: |
           mkdir -p out
-          if [ -n "${{ inputs.url }}" ]; then curl -fsSL --max-time 120 "${{ inputs.url }}" -o out/model.scad; else printf '%s\n' "${{ inputs.script }}" > out/model.scad; fi
+          if [ -n "$URL" ]; then curl -fsSL --max-time 120 "$URL" -o out/model.scad; else printf '%s\n' "$SCRIPT" > out/model.scad; fi
           cd out
           xvfb-run -a openscad -o model.stl model.scad
           xvfb-run -a openscad -o model.png --imgsize=800,600 --colorscheme=Tomorrow model.scad || true
           xvfb-run -a openscad -o model.3mf model.scad || true
+          python3 -m pip install --quiet trimesh numpy
+          python3 -c "import trimesh; m=trimesh.load('model.stl'); m.export('model.glb'); print('wrote model.glb')"
           ls -la
+        env:
+          # Same rule as step.yml: the script goes through the environment, not into the shell text.
+          SCRIPT: ${{ inputs.script }}
+          URL: ${{ inputs.url }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.tag }}

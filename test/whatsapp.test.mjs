@@ -14,7 +14,7 @@ process.env.HUB_PW = path.join(tmp, 'pw');
 let n = 0;
 const ok = (m) => console.log('  ok ' + (++n) + ' - ' + m);
 
-assert.equal(onlyDigits('+91 89369 59608'), '919999999999');
+assert.equal(onlyDigits('+91 90000 00001'), '919000000001');
 assert.equal(onlyDigits('(91) 893-6959'), '918936959');
 ok('a number is reduced to digits with the country code kept');
 
@@ -22,8 +22,8 @@ assert.match(await whatsappSend('t', { to: '123', text: 'hi' }), /country code, 
 assert.match(await whatsappSend('t', { to: '', text: 'hi' }), /country code/);
 ok('a number that is too short is refused before a chat opens');
 
-assert.match(await whatsappSend('t', { to: '919999999999', text: '   ' }), /message text is empty/);
-assert.match(await whatsappSend('t', { to: '919999999999', text: 'x'.repeat(4001) }), /longer than WhatsApp takes/);
+assert.match(await whatsappSend('t', { to: '919000000001', text: '   ' }), /message text is empty/);
+assert.match(await whatsappSend('t', { to: '919000000001', text: 'x'.repeat(4001) }), /longer than WhatsApp takes/);
 ok('an empty message and an oversized one are refused before a chat opens');
 
 console.log('whatsapp: ' + n + ' checks passed');

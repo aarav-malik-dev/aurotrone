@@ -3,7 +3,7 @@ import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node
 import { execFileSync } from 'node:child_process';
 import { runChrome, openChromePage, openChromeBrowser, browserMode } from './browser.js';
 const DATA = path.join(process.env.HUB_DATA || '/home/container/data', 'sessions');
-const OWN = ['studybull.qd.je', 'rojgar.qd.je', 'rojgarpro.cc.cd', 'rojgarproadmin.cc.cd', 'spideystudy.cc.cd', 'studyzombie.eu.cc', 'studyzombieadmin.eu.cc', 'bistroy.eu.cc', 'botspanel.eu.cc', 'botspanel.dynv6.net', 'example-org.github.io', 'localhost'];
+const OWN = ['studybull.qd.je', 'rojgar.qd.je', 'rojgarpro.cc.cd', 'rojgarproadmin.cc.cd', 'spideystudy.cc.cd', 'studyzombie.eu.cc', 'studyzombieadmin.eu.cc', 'bistroy.eu.cc', 'botspanel.eu.cc', 'botspanel.dynv6.net', 'tobavuvel356.github.io', 'sg-sgp06.altare.global'];
 const ownHost = (h) => OWN.some((d) => h === d || h.endsWith('.' + d)) || (process.env.HUB_OWN_SITES || '').split(',').filter(Boolean).some((d) => h === d || h.endsWith('.' + d));
 const key = () => crypto.createHash('sha256').update('sess|' + (globalThis.__HUBKEYS?.webtoken || 'x')).digest();
 const enc = (o) => { const iv = crypto.randomBytes(12); const c = crypto.createCipheriv('aes-256-gcm', key(), iv); const b = Buffer.concat([c.update(JSON.stringify(o), 'utf8'), c.final()]); return Buffer.concat([iv, c.getAuthTag(), b]); };
@@ -92,7 +92,10 @@ async function notifyOwner(a) {
   const text = String(a.text || '').trim(); if (!text) return 'error: text is required';
   if (/\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|\d{6,}:[A-Za-z0-9_-]{30,})/.test(text) || /pass(word)?\s*[:=]/i.test(text)) return 'error: never send secrets in a notification';
   const now = Date.now(); while (NOTE.length && now - NOTE[0] > 3600000) NOTE.shift(); if (NOTE.length >= 20) return 'error: notification limit reached (20 per hour)';
-  const tok = String(globalThis.__HUBKEYS?.tg || '').trim(); if (!tok) return 'error: telegram token not available'; const owner = Number(process.env.OWNER_ID || 7581137308);
+  const tok = String(globalThis.__HUBKEYS?.tg || '').trim(); if (!tok) return 'error: telegram token not available'; const owner = Number(process.env.OWNER_ID || 0);
+  // No built-in owner id: an unset OWNER_ID means this hub has no owner chat to notify, and the tool says so
+  // instead of quietly messaging somebody else's id.
+  if (!owner) return 'error: OWNER_ID is not set, so there is no owner chat to notify';
   if (a.file) {
     const root = path.resolve(process.env.HUB_WORK || '/home/sandbox/hub/work'); const fp = path.resolve(root, String(a.file));
     if (!fp.startsWith(root + path.sep)) return 'error: file must be inside the work folder';
@@ -551,7 +554,7 @@ function hubLogs(a) {
       return (had ? 'password for "' + n + '" was already in the vault, reusing it' : 'made a new password for "' + n + '"') + ' (' + len + ' chars, stored in the hub vault; you never see or print it). In the form use browser_type with text exactly {{pw:' + n + '}}. Never ask him for a password and never send him a link to set one.';
     }
     if (name === 'secret_list') { const { PWDIR } = await import('./browser.js'); try { const names = fs.readdirSync(PWDIR()).filter((f) => !/\.(addr|json|taken)$/.test(f)); return 'vault names (' + names.length + '): ' + (names.join(', ') || '(none)') + '. Values are never shown; use {{pw:NAME}}.'; } catch { return 'vault empty'; } }
-    if (name === 'secret_link') { const n = String(a.name || '').replace(/[^a-z0-9_-]/g, '').slice(0, 30); if (!n) return 'error: name a-z0-9'; const tok = (await import('node:crypto')).randomBytes(16).toString('hex'); globalThis.__SEC = { name: n, tok, exp: Date.now() + 600000 }; return 'one-time link (10 min): ' + (process.env.HUB_PUBLIC || 'http://localhost:8787') + '/pwin?t=' + tok + ' . Only for a site password that must be HIS own; never for a new signup (use secret_make for those).'; }
+    if (name === 'secret_link') { const n = String(a.name || '').replace(/[^a-z0-9_-]/g, '').slice(0, 30); if (!n) return 'error: name a-z0-9'; const tok = (await import('node:crypto')).randomBytes(16).toString('hex'); globalThis.__SEC = { name: n, tok, exp: Date.now() + 600000 }; return 'one-time link (10 min): ' + (process.env.HUB_PUBLIC || 'http://sg-sgp06.altare.global:25619') + '/pwin?t=' + tok + ' . Only for a site password that must be HIS own; never for a new signup (use secret_make for those).'; }
     if (name === 'account_log') return accountLog(a);
     if (name === 'account_list') return accountList();
     if (name === 'project_rules') { const RD = path.join(process.env.HUB_DATA || '/home/container/data', 'rules'); fs.mkdirSync(RD, { recursive: true }); const pn = String(a.project || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40); if (a.action === 'list') return 'projects with rules: ' + (fs.readdirSync(RD).map((f) => f.replace(/\.md$/, '')).join(', ') || '(none)'); if (!pn) return 'error: project name a-z0-9'; const fp = path.join(RD, pn + '.md'); if (a.action === 'set') { if (!a.text) return 'error: text needed'; if (/(password|api[_ -]?key|token|secret)\s*[:=]/i.test(a.text)) return 'error: no secrets in rules'; fs.writeFileSync(fp, String(a.text).slice(0, 4000)); return 'saved rules for ' + pn + ' (' + String(a.text).length + ' chars)'; } try { return fs.readFileSync(fp, 'utf8'); } catch { return 'no rules file for ' + pn; } }
@@ -625,7 +628,7 @@ export const T5NAMES = new Set(TOOLS5.map((t) => t.function.name));
 export function selfFacts(toolNames) {
   let s = '\n\nWHAT YOU HAVE RIGHT NOW (live, rebuilt every message; trust this over your memory of older chats):\n';
   try { const L = acctRead().filter((x) => !/test-entry-ignore/.test(x.note || '')); s += 'Your own accounts (names only, ' + L.length + '): ' + (L.map((x) => `${x.site} ${x.address} [${x.status}]`).join('; ') || 'none') + '.\n'; } catch {}
-  s += 'YOUR OWN MAILBOX: you@example.com, the Gmail he connected for you. Use it on every signup and read the verification mail yourself in your own browser at mail.google.com (browser_open + browser_read; your profile keeps the login).\n';
+  s += 'YOUR OWN MAILBOX: hub@example.com, the Gmail he connected for you. Use it on every signup and read the verification mail yourself in your own browser at mail.google.com (browser_open + browser_read; your profile keeps the login).\n';
   try { const a = fs.readFileSync((process.env.HUB_PW || '/home/container/pw') + '/mailtm.addr', 'utf8').trim(); if (a) s += 'Backup throwaway box, only if a site refuses the Gmail or the task needs a throwaway: ' + a + ' (mailtm_inbox / mailtm_read).\n'; } catch {}
   try { const ed = process.env.HUB_EXT || '/home/container/ext'; const E = fs.readdirSync(ed).filter((x) => fs.existsSync(path.join(ed, x, 'manifest.json'))).map((x) => { const m = JSON.parse(fs.readFileSync(path.join(ed, x, 'manifest.json'), 'utf8')); return String(m.name).slice(0, 30) + ' v' + m.version; }); s += 'Browser extensions installed (' + E.length + '): ' + (E.join(', ') || 'none') + '. You CAN add more yourself: ext_install (Web Store id or https crx/zip), ext_list, ext_remove, ext_open.\n'; } catch { s += 'You CAN add browser extensions yourself with ext_install.\n'; }
   s += 'Phone tunnel: off unless he turns it on. Tools you have (' + toolNames.length + '): ' + toolNames.join(', ') + '.\n';
@@ -636,7 +639,7 @@ export function selfFacts(toolNames) {
 export function selfNote(text) {
   if (!/mail|inbox|signup|register|extension|account|paas|kya kar|what can you|can you|capab|tools/i.test(String(text))) return '';
   let s = '\n\n[hub note, live facts, newer than anything said earlier in this chat: ';
-  s += 'your OWN mailbox for every signup and verification is you@example.com; read that mail yourself in your own browser at mail.google.com (your profile stays signed in) with browser_open and browser_read. Never name a temp address as your mailbox. ';
+  s += 'your OWN mailbox for every signup and verification is hub@example.com; read that mail yourself in your own browser at mail.google.com (your profile stays signed in) with browser_open and browser_read. Never name a temp address as your mailbox. ';
   try { const a = fs.readFileSync((process.env.HUB_PW || '/home/container/pw') + '/mailtm.addr', 'utf8').trim(); if (a) s += 'The throwaway box ' + a + ' is only a backup if a site refuses the Gmail. '; } catch {}
   try { const L = acctRead().filter((x) => !/test-entry-ignore/.test(x.note || '')); s += 'Your accounts: ' + L.map((x) => x.site + ' ' + x.address + ' [' + x.status + ']').join('; ') + '. '; } catch {}
   s += 'You CAN install browser extensions yourself (ext_install, ext_list, ext_remove, ext_open). Answer in Roman Hinglish, male forms.]';

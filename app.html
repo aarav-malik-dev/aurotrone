@@ -1,4 +1,4 @@
-<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>AI Hub</title>
+<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Arotron</title><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0f1115"><meta name="application-name" content="Arotron"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Arotron"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="icon" type="image/png" href="/icon-192.png">
 <style>
 *{box-sizing:border-box}html,body{height:100%}body{margin:0;background:#0f1115;color:#e8e8ea;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari","Noto Color Emoji",sans-serif;display:flex;flex-direction:column;overflow:hidden}
 header{display:flex;align-items:center;gap:8px;padding:8px 10px;background:#161a22;border-bottom:1px solid #232938}header b{flex:1;font-size:16px}
@@ -19,7 +19,7 @@ button{border:0;border-radius:10px;padding:8px 12px;background:#2f6fed;color:#ff
 #live{display:none;position:absolute;inset:0;background:#0f1115;z-index:4;flex-direction:column}#live iframe{flex:1;border:0;width:100%}
 #att{padding:0 10px;font-size:12px;color:#9aa4b5}
 </style></head><body>
-<header><button class="i" id="mb">☰</button><b>AI Hub</b><span id="badge"></span><button class="g" id="lv">Live</button><button class="r" id="stop">Stop</button></header>
+<header><button class="i" id="mb">☰</button><b>Arotron</b><span id="badge"></span><button class="g" id="install" style="display:none">Install</button><button class="g" id="lv">Live</button><button class="r" id="stop">Stop</button></header>
 <div id="main">
 <aside id="side"><div style="padding:10px"><button id="nc" style="width:100%">+ Nayi chat</button></div>
 <h4>Chal rahe kaam</h4><div id="jobs"><div class="s" style="padding:4px">koi nahi</div></div>
@@ -87,4 +87,12 @@ setInterval(jobs,3000);jobs();
 $('lv').onclick=()=>{$('live').style.display='flex';$('lf').src='/live'};$('lc').onclick=()=>{$('live').style.display='none';$('lf').src='about:blank'};
 // ---- start: restore server history if this device has nothing ----
 (async()=>{if(!chats.length){const c=newChat();try{const h=await (await fetch('/api/history')).json();h.forEach(m=>c.msgs.push({k:m.role==='user'?'u':'a',t:m.content}));if(h.length)c.title=(h.find(m=>m.role==='user')?.content||'Chat').slice(0,40);save()}catch(e){}}if(!curChat())cur=chats[chats.length-1].id;render()})();
+</script>
+<script>
+// Installable app (Add to home screen): the shell is cached so the page opens offline and says so
+// instead of showing a browser error. Chat itself is always fetched live and never cached.
+if ('serviceWorker' in navigator) { addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); }); }
+let installEvt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; const b = document.getElementById('install'); if (b) b.style.display = 'inline-block'; });
+document.addEventListener('click', (e) => { if (e.target && e.target.id === 'install' && installEvt) { installEvt.prompt(); installEvt = null; e.target.style.display = 'none'; } });
 </script></body></html>

@@ -1,5 +1,8 @@
 // The code loop and git tools, proven on a real temp repo: run a failing test, read the failure, fix it,
 // run again, then git status/diff/commit/branch. Also the push guard.
+// This file tests the code loop on a temp repo, so it runs unsandboxed; the kernel isolation itself is
+// proven in test/sandbox.test.mjs.
+process.env.HUB_SANDBOX = 'off';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

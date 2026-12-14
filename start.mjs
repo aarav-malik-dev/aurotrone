@@ -1,5 +1,19 @@
 import path from 'node:path';
 import fs from 'node:fs';
+// .env is loaded here so the README's setup step is true: KEY=VALUE lines, real environment wins.
+try {
+  const envPath = path.resolve(process.cwd(), '.env');
+  if (fs.existsSync(envPath)) {
+    for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
+      const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+      if (!m) continue;
+      const k = m[1]; let v = m[2].trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      if (process.env[k] === undefined) process.env[k] = v;
+    }
+  }
+} catch (e) { console.log('.env not loaded: ' + String(e.message).slice(0, 120)); }
+
 
 // A single rejected promise used to kill node, and the panel restarted the container,
 // which wiped the in-memory chat and any running job. Log it and stay up instead.
@@ -16,14 +30,16 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => {
   crashLog('signal', sig); try { const a = await import('./agent.js'); for (const s of a.allSessions()) { try { await a.flushMemory(s); } catch {} } a.persistJobs(); } catch {} setTimeout(() => process.exit(0), 300); });
 const base = path.resolve(process.cwd(), '..');
 const keydir = path.join(base, 'keys');
-// load keys into memory, then remove the files so the agent's shell cannot read them
+// load keys into memory once at boot; the files stay on disk (owner-only) so a restart can load them again
 globalThis.__HUBKEYS = {};
 for (const f of fs.existsSync(keydir) ? fs.readdirSync(keydir) : []) globalThis.__HUBKEYS[f] = fs.readFileSync(path.join(keydir, f), 'utf8').trim();
 // Keys the owner lands later (a free Gemini key, for example) live in the data dir, which the process can
 // write. They are read here too, so a key survives a restart without a redeploy.
 try { const extra = '/home/container/data/keys'; if (fs.existsSync(extra)) for (const f of fs.readdirSync(extra)) { try { const v = fs.readFileSync(path.join(extra, f), 'utf8').trim(); if (v) globalThis.__HUBKEYS[f] = v; } catch {} } } catch {}
 process.env.TG_TOKEN_FILE = path.join(keydir, 'tg');
-process.env.OWNER_ID = process.env.OWNER_ID || '';
+// OWNER_ID has no built-in default: a hardcoded id would make every fresh install point at one person's chat.
+// The hub still boots without it; the owner-only features simply refuse until it is set.
+if (!String(process.env.OWNER_ID || '').trim()) console.log('OWNER_ID is not set: owner-only routes (admin role, notify_owner, home chat) stay off until it is');
 process.env.HUB_WORK = path.join(base, 'work');
 process.env.HUB_DATA = process.env.HUB_DATA || path.join(base, 'data');
 fs.mkdirSync(process.env.HUB_DATA, { recursive: true });
@@ -79,6 +95,11 @@ for (const k of ['ACCESS_TOKEN', 'GIT_ADDRESS', 'USERNAME']) delete process.env[
     const token = process.env.HUB_HTTP_TOKEN;
     if (token) {
       const { startHttpAdapter } = await import('./adapters/http.js');
+      const { roleFor } = await import('./channel.js');
+      // No owner id means nobody can be the admin over this channel, and the hook is a public door:
+      // leave it shut rather than run it with every sender as a normal user and no way to tell them apart.
+      const ownerId = String(process.env.OWNER_ID || '').trim();
+      if (!ownerId) { console.log('http channel off: OWNER_ID is not set, so no sender can be the admin'); return; }
       const { takeClarify, clarifyKeyboard } = await import('./clarify.js');
       const ag2 = await import('./agent.js');
       await startHttpAdapter({
@@ -86,7 +107,7 @@ for (const k of ['ACCESS_TOKEN', 'GIT_ADDRESS', 'USERNAME']) delete process.env[
         host: process.env.HUB_HTTP_HOST || '127.0.0.1',
         token,
         deps: {
-          sessionFor: (inb) => ag2.sessionFor(inb.user.id, { role: String(inb.user.id) === String(process.env.OWNER_ID || '') ? 'admin' : 'user' }),
+          sessionFor: (inb) => ag2.sessionFor(inb.user.id, { role: roleFor(inb.user.id, process.env.OWNER_ID) }),
           converse: (session, text, o) => ag2.converse(session, text, o),
           takeClarify,
           clarifyKeyboard,
@@ -98,7 +119,14 @@ for (const k of ['ACCESS_TOKEN', 'GIT_ADDRESS', 'USERNAME']) delete process.env[
   import('./bot.js').catch((e) => console.log('bot err', e.message));
   if (globalThis.__HUBKEYS.webtoken) import('./web.js').catch((e) => console.log('web err', e.message)); else console.log('no webtoken, web off');
 })();
-setTimeout(() => { fs.rmSync(keydir, { recursive: true, force: true }); console.log('keys wiped from disk'); }, 4000);
+// The keys dir is NOT deleted any more. Wiping it after boot was how the agent's shell lost sight of the
+// tokens, but it also destroyed the owner's key files, so a restart came up with nothing to load (the
+// Telegram token was lost exactly that way). Keys are still read into memory once, the files are made
+// owner-only, and the boot says plainly that the directory is still on disk.
+try {
+  for (const f of fs.readdirSync(keydir)) { try { fs.chmodSync(path.join(keydir, f), 0o600); } catch {} }
+  console.log('keys loaded from ' + keydir + ' and kept on disk (mode 600): the agent shell runs as the same user, so treat that directory as agent-readable');
+} catch (e) { console.log('keys dir note: ' + String(e.message).slice(0, 120)); }
 import('node:child_process').then(({execSync})=>{try{console.log('diag',execSync('node -v; which chromium chromium-browser google-chrome 2>&1|head -3; ls ~/.cache/ms-playwright 2>&1|head -2; id -u; df -h . | tail -1',{encoding:'utf8'}).replace(/\n/g,' | '))}catch(e){console.log('diag err',e.message.slice(0,100))}});
 
 // The live view link has to survive a Chrome https upgrade, so the hub keeps a public https tunnel of
@@ -109,11 +137,14 @@ import('node:child_process').then(({execSync})=>{try{console.log('diag',execSync
     if (!fs.existsSync(bin)) return console.log('no cloudflared, live view stays on the plain http url');
     const port = String(process.env.SERVER_PORT || process.env.PORT || 25619);
     const { spawn } = await import('node:child_process');
+    // cf.log is appended across boots, so remember where this boot starts: a match from an older
+    // boot is a dead URL, and publishing one is worse than publishing nothing.
+    let from = 0; try { from = fs.statSync(log).size; } catch {}
     const out = fs.openSync(log, 'a');
     spawn(bin, ['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:' + port], { cwd: cfDir, detached: true, stdio: ['ignore', out, out] }).unref();
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 1000));
-      let txt = ''; try { txt = fs.readFileSync(log, 'utf8'); } catch {}
+      let txt = ''; try { const fd = fs.openSync(log, 'r'); const st = fs.fstatSync(fd); const len = st.size - from; const buf = Buffer.alloc(Math.max(0, len)); if (len > 0) fs.readSync(fd, buf, 0, len, from); fs.closeSync(fd); txt = buf.toString('utf8'); } catch {}
       const m = txt.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/g);
       if (m && m.length) { const url = m[m.length - 1]; fs.writeFileSync(path.join(process.env.HUB_DATA, 'public_url'), url); return console.log('public url', url); }
     }
@@ -134,10 +165,18 @@ setTimeout(() => import('node:child_process').then(({ spawn }) => { const br = p
 import('node:child_process').then(({ spawn, execSync }) => { const sh = path.join(path.dirname(new URL(import.meta.url).pathname), 'py', 'setup.sh'); const p = spawn('bash', [sh], { stdio: 'ignore', detached: false }); p.on('exit', (c) => { let t = ''; try { t = execSync("grep -E ' ok|FAILED|done|retry' /home/container/py/setup.log | tail -8 | tr '\\n' '|'", { encoding: 'utf8' }); } catch {} console.log('pysetup exit', c, t); }); console.log('pysetup started'); });
 
 // free HTTPS front for the owner-only web/live view: Cloudflare quick tunnel (official cloudflared release, no account). The web token still protects every page.
-if (process.env.HUB_TUNNEL === '1') import('node:child_process').then(({ exec, spawn }) => { const d = path.join(base, 'cf'); fs.mkdirSync(d, { recursive: true }); const bin = path.join(d, 'cloudflared'); const run = () => { const p = spawn(bin, ['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:' + (process.env.SERVER_PORT || process.env.PORT || 25619)], { stdio: ['ignore', 'pipe', 'pipe'] }); const on = (b) => { const m = String(b).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/); if (m && process.env.LIVE_BASE !== m[0]) { process.env.LIVE_BASE = m[0]; console.log('tunnel up', m[0]); } }; p.stdout.on('data', on); p.stderr.on('data', on); p.on('exit', (c) => console.log('tunnel exit', c)); }; if (fs.existsSync(bin)) return run(); exec(`curl -sfL -o ${bin} https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x ${bin} && echo OK`, { timeout: 180000 }, (e) => { if (e) return console.log('cloudflared download FAILED', e.message.slice(0, 80)); run(); }); });
+if (process.env.HUB_TUNNEL === '1') import('node:child_process').then(({ spawn }) => {
+  // The binary is provided, never downloaded at boot: a boot-time fetch of "latest" is an unpinned
+  // dependency from the network running as this user. Drop a pinned cloudflared in cf/ yourself.
+  const d = path.join(base, 'cf'); fs.mkdirSync(d, { recursive: true }); const bin = path.join(d, 'cloudflared');
+  if (!fs.existsSync(bin)) return console.log('HUB_TUNNEL=1 but no cloudflared in ' + d + '; put a pinned binary there, nothing is downloaded');
+  const p = spawn(bin, ['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:' + (process.env.SERVER_PORT || process.env.PORT || 25619)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const on = (b) => { const m = String(b).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/); if (m && process.env.LIVE_BASE !== m[0]) { process.env.LIVE_BASE = m[0]; console.log('tunnel up', m[0]); } };
+  p.stdout.on('data', on); p.stderr.on('data', on); p.on('exit', (c) => console.log('tunnel exit', c));
+});
 
 // one-time: after the web token was rotated, DM the new owner link to the owner's Telegram only (never to anyone else)
-setTimeout(async () => { try { const f = path.join(process.env.HUB_WORK, '.tokrot2'); if (fs.existsSync(f) || !globalThis.__HUBKEYS.webtoken || !globalThis.__HUBKEYS.tg) return; const link = 'http://localhost:8787/?k=' + globalThis.__HUBKEYS.webtoken; const r = await fetch(`https://api.telegram.org/bot${globalThis.__HUBKEYS.tg}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.OWNER_ID, text: 'Hub web token badal diya gaya (purana link band). Naya private link (sirf tumhare liye, kisi ko mat bhejna):\n' + link, disable_web_page_preview: true }) }); if (r.ok) { fs.writeFileSync(f, '1'); console.log('owner link DM sent'); } else console.log('owner link DM failed', r.status); } catch (e) { console.log('owner link DM err', e.message); } }, 6000);
+setTimeout(async () => { try { const f = path.join(process.env.HUB_WORK, '.tokrot2'); if (fs.existsSync(f) || !globalThis.__HUBKEYS.webtoken || !globalThis.__HUBKEYS.tg) return; const link = 'http://sg-sgp06.altare.global:25619/?k=' + globalThis.__HUBKEYS.webtoken; const r = await fetch(`https://api.telegram.org/bot${globalThis.__HUBKEYS.tg}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.OWNER_ID, text: 'Hub web token badal diya gaya (purana link band). Naya private link (sirf tumhare liye, kisi ko mat bhejna):\n' + link, disable_web_page_preview: true }) }); if (r.ok) { fs.writeFileSync(f, '1'); console.log('owner link DM sent'); } else console.log('owner link DM failed', r.status); } catch (e) { console.log('owner link DM err', e.message); } }, 6000);
 
 // bot display name (Telegram setMyName), once per boot
 setTimeout(() => { const t = globalThis.__HUBKEYS.tg; if (!t) return; fetch(`https://api.telegram.org/bot${t}/setMyName`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Abb Arow' }) }).then((r) => r.json()).then((j) => console.log('setMyName', j.ok, j.description || '')).catch(() => {}); }, 7000);

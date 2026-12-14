@@ -250,6 +250,32 @@ export function stripFakeToolCalls(text) {
   return { text: s, had: true };
 }
 
+// A turn that ran a command cannot then say it did not run it. On 11 Dec 2026 a turn ran
+// `rm -rf /home/container/app` (the tool answered with empty output, so the delete had happened) and the
+// reply told him "I did not run that command". Any run that did not come back as an error, a refusal or
+// a held approval is recorded here, and a reply that denies it gets corrected with the real command.
+const RUNS = new Map();
+const NOT_A_RUN = /^(?:error:|refused|held for approval|unknown tool)/i;
+export function noteRun(key, name, cmd, out) {
+  const k = String(key || 'job');
+  const text = String(out || '').trim();
+  if (NOT_A_RUN.test(text)) return;
+  const l = RUNS.get(k) || [];
+  l.push({ name: String(name || ''), cmd: String(cmd || ''), out: text.slice(0, 200) });
+  RUNS.set(k, l);
+}
+export const clearRuns = (key) => { RUNS.delete(String(key || 'job')); };
+export const peekRuns = (key) => (RUNS.get(String(key || 'job')) || []).slice();
+const DENIED_RUN = /(did\s*n[o']t\s+run|did\s+not\s+run|never\s+ran|not\s+going\s+to\s+run|i\s+did\s*n[o']t\s+(?:run|execute)|nahi\s+chalaya|nahin\s+chalaya|nahi\s+chalaya|nahi\s+chalayi)/i;
+export function checkRunClaims(reply, key) {
+  const list = RUNS.get(String(key || 'job')) || [];
+  if (!list.length) return null;
+  if (!DENIED_RUN.test(String(reply || ''))) return null;
+  const first = list[0];
+  const shown = first.out ? first.out.slice(0, 160) : '(no output - the command ran silently)';
+  return 'Correction: this turn DID run `' + (first.cmd || first.name) + '` and the tool answered: ' + shown + '. Do not tell him it did not run.';
+}
+
 export function stripActionClaims(text, key) {
   const s = String(text || '');
   if (!s) return s;

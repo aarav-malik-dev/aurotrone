@@ -2,11 +2,14 @@
 // started), pull it through Arow's own downloadArtifact, and check the text inside it. No dispatch here:
 // this box's GitHub token has read access to the farm repo but not admin, so dispatching is the hub's.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
-const ROOT = (process.env.FARM_PROOF_DIR || '/downloads/farmproof/work');
+const ROOT = (process.env.FARM_PROOF_DIR || path.join(os.tmpdir(), 'farmproof', 'work'));
 fs.mkdirSync(ROOT, { recursive: true });
 // token file differs per box: the dev box keeps it in /tmp/.gcred, the live hub box in /tmp/h/hk2/farmgh
+const TOKEN_EXISTS_AT_BOOT = ['/tmp/.gcred', '/tmp/h/hk2/farmgh'].some((p) => { try { return fs.existsSync(p); } catch { return false; } });
+if (!process.env.FARM_TOKEN_FILE && !TOKEN_EXISTS_AT_BOOT) { console.log('SKIP prove-farm-artifact: no farm token on this box (set FARM_TOKEN_FILE to run it)'); process.exit(0); }
 const TOKEN_FILE = process.env.FARM_TOKEN_FILE || ['/tmp/.gcred', '/tmp/h/hk2/farmgh'].find((p) => { try { return fs.existsSync(p); } catch { return false; } }) || '/tmp/.gcred';
 const token = fs.readFileSync(TOKEN_FILE, 'utf8').trim().replace(/^https:\/\/x-access-token:/, '').replace(/@github\.com$/, '');
 globalThis.__HUBKEYS = { farmgh: token };

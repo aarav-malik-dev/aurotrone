@@ -18,7 +18,7 @@ jobs:
           python3 -m pip install --quiet cadquery
       - run: |
           mkdir -p out
-          if [ -n "${{ inputs.url }}" ]; then curl -fsSL --max-time 120 "${{ inputs.url }}" -o out/model.py; else printf '%b\n' "${{ inputs.script }}" > out/model.py; fi
+          if [ -n "$URL" ]; then curl -fsSL --max-time 120 "$URL" -o out/model.py; else printf '%b\n' "$SCRIPT" > out/model.py; fi
           cd out
           python3 - <<'PY'
           import cadquery as cq, runpy
@@ -35,6 +35,12 @@ jobs:
           print('wrote model.step, model.stl')
           PY
           ls -la
+        env:
+          # The script is passed through the environment, never into the shell text: a quote or a
+          # newline inside a CadQuery script used to break out of the double-quoted string and the
+          # quotes vanished (found by running the job: cq.Workplane(XY), NameError: name XY is not defined).
+          SCRIPT: ${{ inputs.script }}
+          URL: ${{ inputs.url }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.tag }}

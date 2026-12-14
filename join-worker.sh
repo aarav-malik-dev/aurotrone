@@ -6,7 +6,7 @@ set -e
 HUB_URL="${HUB_URL:?set HUB_URL}"
 WORKER_TOKEN="${WORKER_TOKEN:?set WORKER_TOKEN}"
 LABEL="${1:-$(hostname)}"
-SRC="${WORKER_SRC:-https://raw.githubusercontent.com/example-org/ai-hub/main/worker.mjs}"
+SRC="${WORKER_SRC:-https://raw.githubusercontent.com/tobavuvel356/ai-hub/main/worker.mjs}"
 D="$HOME/arow-worker"
 mkdir -p "$D"
 if ! command -v node >/dev/null 2>&1; then echo "node not found: install node 18+ first"; exit 1; fi

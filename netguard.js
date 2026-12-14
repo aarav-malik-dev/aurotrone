@@ -6,6 +6,7 @@
 // first, and a name that resolves to a private address is refused too, not just a literal one.
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import { gate as egressGate } from './egress.js';
 
 const v4ToInt = (ip) => ip.split('.').reduce((n, part) => (n << 8) + Number(part), 0) >>> 0;
 
@@ -67,6 +68,9 @@ export async function checkUrl(input, { lookup = dns.lookup } = {}) {
     if (isPrivateAddress(host)) return { ok: false, reason: 'refused: ' + host + ' is a private, loopback or link-local address' };
     return { ok: true, url: u.href };
   }
+  // The egress policy is the other half: which public hosts this hub may contact at all.
+  const egress = egressGate(host);
+  if (egress) return { ok: false, reason: egress };
   // A public name can still point at a private address, so resolve it first.
   try {
     const found = await lookup(host, { all: true });

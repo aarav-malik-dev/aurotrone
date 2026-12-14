@@ -5,3 +5,4 @@ work/
 cj
 .env
 *.log
+core.*

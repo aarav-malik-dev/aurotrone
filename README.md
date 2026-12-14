@@ -42,6 +42,18 @@ it to anything but localhost.
 Keys can be dropped as plain files in `keys/` (read at boot, then loaded into memory) or in
 `data/keys/` (read at boot and on reload). Both directories are git-ignored.
 
+## Two profiles
+
+The same code runs in two shapes, and only environment variables differ:
+
+- **Public / default** - short session, no shell route, nothing downloaded at boot. This is what you get with an
+  empty environment: `HUB_HTTP_HOST=127.0.0.1`, `HUB_SESSION_TTL=43200` (12 hours), `/api/exec` off, and no
+  cloudflared or package fetched at startup.
+- **Personal (full power)** - a box only you reach, where convenience wins: `HUB_HTTP_HOST=0.0.0.0` so the panel
+  is reachable, `HUB_SESSION_TTL=31536000` so the login survives a year, `HUB_EXEC_ON=1` so the owner shell route
+  (maintenance only, and the one unsandboxed path - turn it off when maintenance is done)
+  works. Nothing else changes; the token still gates every page and `/api/*` still refuses a token passed in a URL.
+
 ## Configuration
 
 All configuration is environment variables. The ones that matter most:
@@ -51,6 +63,10 @@ All configuration is environment variables. The ones that matter most:
 | `HUB_HTTP_PORT` | Port the hub listens on (default 8787) |
 | `HUB_HTTP_HOST` | Bind address for the HTTP server |
 | `HUB_HTTP_TOKEN` | Bearer token for the HTTP API |
+| `HUB_HTTP_HOST` | Bind address for the web panel (default 127.0.0.1; a hosted box needs 0.0.0.0) |
+| `HUB_SESSION_TTL` | Login cookie lifetime in seconds (default 43200, 12 hours) |
+| `HUB_EXEC_ON` | Set to 1 to enable the owner shell route `/api/exec` (off by default). This is the only route that runs unsandboxed, for maintenance; set it to 0 and restart to close it |
+| `HUB_SANDBOX` | `on` (default): every shell and code tool runs under the Landlock ruleset in `sandbox_exec.py` - read-write only under `<work>/sandbox` and its own tmp dir, with the hub's `app/`, `data/` and `keys/` unreadable. `off` disables it (only for tests that need the old behaviour) |
 | `HUB_URL` | Public base URL the hub uses when it builds links |
 | `HUB_PUBLIC` | Public URL for pages the hub serves |
 | `HUB_DATA` | Data directory (state, memory, keys); default `../data` |

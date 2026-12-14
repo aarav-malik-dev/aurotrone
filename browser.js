@@ -1,5 +1,7 @@
 // Two real browsers: Obscura (default, light, one process per session) and bundled Chromium (screenshots + fallback, one op at a time).
 import { chat } from './router.js'; import { createRequire } from 'node:module'; import fs from 'node:fs';
+import * as BK from './bkit.js';
+import * as PW from './pwk.js';
 import os from 'node:os'; import crypto from 'node:crypto'; import path from 'node:path'; import { spawn, execFile } from 'node:child_process';
 const BRD = () => process.env.HUB_BR || '/home/container/br';
 const OBSX = () => process.env.HUB_OBS || path.join(BRD(), '..', 'obs', 'obscura');
@@ -15,6 +17,7 @@ const withLive = (fn) => { const p = liveLock.then(fn, fn); liveLock = p.catch((
 export const PWDIR = () => process.env.HUB_PW || path.join(path.dirname(BRD()), 'pw');
 export const pwSub = (t) => { const m = /^\{\{pw:([a-z0-9_-]{1,30})\}\}$/.exec(String(t ?? '').trim()); if (!m) return String(t ?? ''); const d = PWDIR(); fs.mkdirSync(d, { recursive: true }); const f = path.join(d, m[1]); if (!fs.existsSync(f)) { const A = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const r = crypto.randomBytes(24); let s = ''; for (let i = 0; i < 20; i++) s += A[r[i] % A.length]; s = 'Q' + s.slice(1, 17) + 'a7' + 'K'; fs.writeFileSync(f, s, { mode: 0o600 }); } return fs.readFileSync(f, 'utf8'); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const withTimeout = (pr, ms, what) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error((what || 'op') + ' timed out after ' + ms + 'ms')), ms))]);
 
 // ---- real Chrome: headful under Xvfb when the box has it, else headless=new ----
 const FULLCHROME = () => process.env.HUB_CHROME || '/home/container/chrome/chrome-linux64/chrome';
@@ -22,22 +25,50 @@ const CHROMELIBS = () => process.env.HUB_CHROMELIBS || '/home/container/chrome/l
 const EXTDIR = () => process.env.HUB_EXT || '/home/container/ext';
 const PROFILEDIR = () => process.env.HUB_PROFILE || path.join(path.dirname(BRD()), 'profile', 'main');
 const extDirs = () => { try { return fs.readdirSync(EXTDIR()).filter((x) => fs.existsSync(path.join(EXTDIR(), x, 'manifest.json'))); } catch { return []; } };
-let xvfb = null, xvfbN = 0;
+let xvfb = null, xvfbN = 0, xvfbFailedAt = 0;
 async function ensureDisplay() {
   if (/^(0|false|off)$/i.test(String(process.env.HUB_HEADFUL || ''))) return null;
   const cur = String(process.env.DISPLAY || '');
   if (cur && fs.existsSync('/tmp/.X11-unix/X' + cur.replace(/^:/, '').split('.')[0])) return cur;
   if (xvfb && xvfb.exitCode === null) return ':' + xvfbN;
+  // a box without xkbcomp cannot start Xvfb at all: remember that for ten minutes instead of
+  // spending twenty seconds proving it again on every session
+  // a server that was killed leaves its lock and socket behind, and Xvfb then refuses that display
+  // number for good, so every session quietly fell back to headless. Clear them when no Xvfb runs.
+  try {
+    const { spawnSync } = await import('node:child_process');
+    const alive = spawnSync('pgrep', ['-c', 'Xvfb'], { encoding: 'utf8' });
+    if (!String(alive.stdout || '').trim() || String(alive.stdout).trim() === '0') {
+      for (let n = 99; n < 104; n++) for (const f of ['/tmp/.tX' + n + '-lock', '/tmp/.X' + n + '-lock', '/tmp/.X11-unix/X' + n]) { try { fs.unlinkSync(f); } catch {} }
+    }
+  } catch {}
+  // an Xvfb left behind by a killed run keeps its socket, so the probe below spent seconds on
+  // dead numbers and then gave up. Reap orphans and clear the sockets first.
+  try {
+    const { spawnSync } = await import('node:child_process');
+    const alive = String(spawnSync('pgrep', ['-c', 'Xvfb'], { encoding: 'utf8' }).stdout || '').trim();
+    if (!alive || alive === '0') {
+      for (let n = 99; n < 105; n++) for (const f2 of ['/tmp/.tX' + n + '-lock', '/tmp/.X' + n + '-lock', '/tmp/.X11-unix/X' + n]) { try { fs.unlinkSync(f2); } catch {} }
+    }
+  } catch {}
+  if (Date.now() - xvfbFailedAt < 10 * 60 * 1000) return null;
   // the box ships its own Xvfb under xvfb/, and a bare PATH lookup never found it, so every session
   // ran headless even though a real display was sitting right there
-  const bundled = '/home/container/xvfb/usr/bin/Xvfb';
-  const known = ['/usr/bin/Xvfb', '/usr/local/bin/Xvfb', bundled].find((f) => fs.existsSync(f));
+  const patched = '/home/container/xvfb/Xvfb.p';
+  // the patched Xvfb calls /tmp/xkbcomp (a path short enough to fit the space its compiled
+  // default left behind), and /tmp is wiped on a restart, so the wrapper is rewritten every time
+  try {
+    const wrap = '#!/bin/sh\nexport LD_LIBRARY_PATH=/home/container/xvfb/lxk/usr/lib/x86_64-linux-gnu:/home/container/xvfb/usr/lib/x86_64-linux-gnu:/home/container/xvfb/lu/usr/lib/x86_64-linux-gnu\nexec /home/container/xvfb/xk/usr/bin/xkbcomp "$@"\n';
+    if (!fs.existsSync('/tmp/xkbcomp') || fs.readFileSync('/tmp/xkbcomp', 'utf8') !== wrap) { fs.writeFileSync('/tmp/xkbcomp', wrap, { mode: 0o755 }); }
+  } catch (e) { console.log('xkbcomp wrapper err ' + e.message); }
+  const bundled = fs.existsSync(patched) ? patched : '/home/container/xvfb/usr/bin/Xvfb';
+  const known = [bundled, '/usr/bin/Xvfb', '/usr/local/bin/Xvfb'].find((f) => fs.existsSync(f));
   const bins = known ? [known] : ['Xvfb'];
   const xroot = '/home/container/xvfb';
   // the bundled Xvfb needs libunwind, which the box does not ship: it is extracted here from the
   // Debian package, and xkbcomp comes the same way, or the server dies with "Failed to activate
   // virtual core keyboard". Both are plain libraries, nothing is patched or faked.
-  const xlibs = [path.join(xroot, 'lu', 'usr', 'lib', 'x86_64-linux-gnu'), path.join(xroot, 'lib', 'x86_64-linux-gnu'), path.join(xroot, 'usr', 'lib', 'x86_64-linux-gnu')].filter((d) => fs.existsSync(d)).join(':');
+  const xlibs = [path.join(xroot, 'lxk', 'usr', 'lib', 'x86_64-linux-gnu'), path.join(xroot, 'lu', 'usr', 'lib', 'x86_64-linux-gnu'), path.join(xroot, 'lib', 'x86_64-linux-gnu'), path.join(xroot, 'usr', 'lib', 'x86_64-linux-gnu')].filter((d) => fs.existsSync(d)).join(':');
   const xenv = { ...process.env };
   if (xlibs) xenv.LD_LIBRARY_PATH = xlibs + ':' + (process.env.LD_LIBRARY_PATH || '');
   const xbins = [path.join(xroot, 'xk', 'usr', 'bin'), path.join(xroot, 'usr', 'bin')].filter((d) => fs.existsSync(d)).join(':');
@@ -45,7 +76,7 @@ async function ensureDisplay() {
   if (fs.existsSync(path.join(xroot, 'usr', 'share', 'X11', 'xkb'))) xenv.XKB_CONFIG_ROOT = path.join(xroot, 'usr', 'share', 'X11', 'xkb');
   for (const b of bins) {
     for (let n = 99; n < 104; n++) {
-      let p; try { p = spawn(b, [':' + n, '-screen', '0', '1366x900x24', '-nolisten', 'tcp'], { stdio: ['ignore', 'ignore', 'pipe'], env: xenv }); } catch (e) { console.log('xvfb spawn err ' + String(e.message).slice(0, 100)); break; }
+      let p; try { p = spawn(b, [':' + n, '-screen', '0', '1366x900x24', '-nolisten', 'tcp', '-xkbdir', path.join(xroot, 'usr', 'share', 'X11', 'xkb')], { stdio: ['ignore', 'ignore', 'pipe'], env: xenv }); } catch (e) { console.log('xvfb spawn err ' + String(e.message).slice(0, 100)); break; }
       let xerr = ''; try { p.stderr.on('data', (c) => { xerr = (xerr + String(c)).slice(-600); }); } catch {}
       const err = await new Promise((r) => { p.once('error', (e) => r(e)); setTimeout(() => r(null), 1500); });
       if (err) { console.log('xvfb start err ' + String(err.message || err).slice(0, 120)); break; }
@@ -54,10 +85,12 @@ async function ensureDisplay() {
       try { p.kill(); } catch {}
     }
   }
+  xvfbFailedAt = Date.now();
   return null;
 }
 async function chromeBrowser() {
-  if (chromeBr?.connected) return chromeBr;
+  if (chromeBr?.connected && (chromeBr.process()?.exitCode ?? null) === null) return chromeBr;
+  if (chromeBr && !chromeBr.connected) { try { await chromeBr.close(); } catch {} chromeBr = null; }
   if (!chromeLaunch) chromeLaunch = (async () => {
     const tdir = path.join(BRD(), '..', 'tmp'); fs.mkdirSync(tdir, { recursive: true }); process.env.TMPDIR = tdir; // /tmp is a 100 MB tmpfs
     try { // Devanagari + emoji fonts (official Google Fonts repo), copied into fontconfig's dir
@@ -94,6 +127,7 @@ async function chromeBrowser() {
   return chromeLaunch;
 }
 export const browserMode = () => globalThis.__BROWSERMODE || 'not started';
+export const ensureDisplayForForms = () => ensureDisplay();
 export const openChromeBrowser = () => chromeBrowser();
 async function newChromePage() {
   const b = await chromeBrowser(); const p = await b.newPage();
@@ -136,6 +170,7 @@ export async function sess(sid, force) {
   S = { sid, engine: force || 'obscura', url: '' }; sessions.set(sid, S);
   if (S.engine === 'obscura') { try { S.page = await newObsPage(S); } catch (e) { await closeSession(sid, true); S = { sid, engine: 'chromium', url: '', note: 'obscura unavailable: ' + e.message.slice(0, 60) }; sessions.set(sid, S); } }
   if (S.engine === 'chromium') S.page = await withChrome(newChromePage);
+  if (S.engine === 'pw') { const disp = await ensureDisplay().catch(() => null); S.pw = await PW.open(S.sid, { display: disp || '' }); S.page = S.pw.page; }
   return S;
 }
 // Several pages at once, each addressable by a name. One session, several tabs: the active tab is what
@@ -195,16 +230,24 @@ export async function uploadToPage(sid, args = {}, ctx = {}) {
   const abs = path.resolve(root, rel);
   if (!abs.startsWith(path.resolve(root) + path.sep)) return 'error: the file has to be inside the work dir';
   if (!fs.existsSync(abs)) return 'error: no such file in the work dir: ' + rel;
-  const S = ctx.S || await sess(sid || 'chat', 'chromium');
+  const S0 = sessions.get(sid || 'chat');
+  const S = ctx.S || (S0 && S0.engine === 'pw' ? S0 : await sess(sid || 'chat', 'pw'));
   const page = S && S.page;
+  if (page && S.engine === 'pw') {
+    const r = await PW.upload(page, selector, abs).catch((e) => ({ ok: false, why: String(e.message).slice(0, 140) }));
+    if (!r.ok) return 'error: ' + r.why;
+    let extra = '';
+    if (args.submit) { await page.evaluate((sel) => { const el = document.querySelector(sel); const fm = el && (el.form || el.closest('form')); if (fm) { if (fm.requestSubmit) fm.requestSubmit(); else fm.submit(); return true; } return false; }, selector).catch(() => false); extra = ', and the form was submitted'; }
+    return 'attached ' + path.basename(abs) + ' (' + Math.round(fs.statSync(abs).size / 1024) + ' KB) to ' + selector + extra;
+  }
   if (!page) return 'error: there is no page open to upload to';
   const selector = String(args.selector || 'input[type=file]');
   try {
-    const el = await withChrome(() => page.$(selector));
-    if (!el) return 'error: nothing on the page matches ' + selector + '. Read the page first and give the file input selector.';
-    await withChrome(() => el.uploadFile(abs));
+    const K = await BK.kit(page);
+    const up = await BK.upload(K, selector, abs);
+    if (!up.ok) return 'error: ' + up.why + '. Read the page first and give the file input selector.';
     let extra = '';
-    if (args.submit) { await withChrome(() => el.evaluate((n) => { const f = n.form; if (f) f.requestSubmit ? f.requestSubmit() : f.submit(); })); extra = ', and the form was submitted'; }
+    if (args.submit) { await BK.evaluate(K, `const el = __deep(__a[0]); if (!el) return false; const fm = el.form || el.closest('form'); if (fm) { if (fm.requestSubmit) fm.requestSubmit(); else fm.submit(); return true; } return false;`, [selector]).catch(() => false); extra = ', and the form was submitted'; }
     return 'attached ' + path.basename(abs) + ' (' + Math.round(fs.statSync(abs).size / 1024) + ' KB) to ' + selector + extra;
   } catch (e) {
     return 'error: ' + String(e.message || 'upload failed').slice(0, 200);
@@ -292,7 +335,29 @@ export async function profileClose(sid = 'chat') {
   await closeSession(sid);
   return { closed: had, remaining: profileList().map((r) => r.sid) };
 }
-export async function closeSession(sid, keep) { const S = sessions.get(sid); if (!S) return; if (!keep) sessions.delete(sid); try { await S.page?.close(); } catch {} try { S.br?.disconnect(); } catch {} try { S.proc?.kill('SIGKILL'); } catch {} }
+export async function closeSession(sid, keep) { const S = sessions.get(sid); if (!S) return; if (S.engine === 'pw') { try { await PW.close(sid); } catch {} } if (!keep) sessions.delete(sid); try { await S.page?.close(); } catch {} try { S.br?.disconnect(); } catch {} try { S.proc?.kill('SIGKILL'); } catch {} }
+let lastRecycle = 0;
+async function recycleIdle() {
+  if (Date.now() - lastRecycle < 60000) return;
+  lastRecycle = Date.now();
+  const now = Date.now();
+  for (const [sid, S] of [...sessions]) {
+    if (sid === (globalThis.__LIVESID || 'chat')) continue;
+    if (S.engine !== 'chromium' || !S.page || S.dead) continue;
+    if (now - (S.used || 0) > Number(process.env.HUB_IDLE_CLOSE_MS || 20 * 60 * 1000)) { console.log('closing idle session ' + sid); await closeSession(sid).catch(() => {}); }
+  }
+  try {
+    const pid = chromeBr?.process?.()?.pid;
+    if (!pid) return;
+    const mb = Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync('/proc/' + pid + '/status', 'utf8'))?.[1] || 0) / 1024;
+    if (mb > Number(process.env.HUB_CHROME_MAX_MB || 1800)) {
+      console.log('recycling chrome at ' + Math.round(mb) + 'MB');
+      for (const s of [...sessions.keys()]) await closeSession(s).catch(() => {});
+      try { await chromeBr.close(); } catch {}
+      chromeBr = null;
+    }
+  } catch {}
+}
 export function browserStats() { const ch = (() => { try { const pid = chromeBr?.process?.()?.pid; return pid ? [{ sid: 'chromium-shared', engine: 'chromium', url: '', rssMB: Math.round(Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1] || 0) / 1024) }] : []; } catch { return []; } })(); return [...ch, ...[...sessions.values()].map((S) => { let rss = 0; try { const pid = S.engine === 'obscura' ? S.proc?.pid : chromeBr?.process?.()?.pid; if (pid) rss = Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1] || 0) / 1024; } catch {} return { sid: S.sid, engine: S.engine, url: S.url, rssMB: Math.round(rss) }; })]; }
 
 const view = async (S) => {
@@ -309,6 +374,157 @@ const view = async (S) => {
 const sel = (t) => (/^\d+$/.test(String(t)) ? `[data-hubid="${t}"]` : String(t));
 const settle = async (p) => { await p.waitForNavigation({ waitUntil: 'load', timeout: 6000 }).catch(() => {}); await sleep(700); };
 
+
+// ---- Chromium actions, every one of them through the CDP engine (bkit.js) ----
+// The old path went through page.$, elementHandle.type and elementHandle.screenshot, which can sit
+// forever on a live page. Nothing here calls those: each step has its own deadline, and a page that
+// stops answering is rebuilt instead of hanging the turn.
+const renderView = (engine, S, v) => `[engine ${engine}]${S.note ? ' ' + S.note : ''}\nurl ${v.url}\ntitle ${v.title}\ntext:\n${v.text}\n\nclickable/inputs (use the number):\n${(v.items || []).join('\n')}`;
+
+async function reviveChromium(S) {
+  const last = S.url || S.lastUrl || '';
+  const note = '(the page had stopped answering, so the browser was rebuilt and put back on ' + String(last).slice(0, 90) + ')';
+  console.log('reviving chromium for ' + S.sid + ': ' + note);
+  try { await S.page?.close?.(); } catch {}
+  sessions.delete(S.sid);
+  let fresh = null;
+  for (let i = 0; i < 3 && !fresh; i++) { try { fresh = await sess(S.sid, 'chromium'); } catch (e) { await sleep(900); } }
+  if (!fresh) throw new Error('could not rebuild the browser (' + note + ')');
+  Object.assign(S, { page: fresh.page, engine: 'chromium', dead: false, note });
+  sessions.set(S.sid, S);
+  if (/^https?:/.test(last)) await fresh.page.goto(last, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+  return S;
+}
+
+async function actChrome(S, name, a) {
+  let K = await BK.kit(S.page);
+  if (!(await BK.alive(K))) { await reviveChromium(S); K = await BK.kit(S.page); }
+  S.used = Date.now(); S.dead = false;
+  if (name === 'browser_open') {
+    let u = String(a.url || ''); if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+    if (BAD.test(new URL(u).hostname)) return 'refused: private address';
+    S.lastUrl = u; S.url = u;
+    let status = '', err = ''; const t0 = Date.now();
+    try { const r = await S.page.goto(u, { waitUntil: 'domcontentloaded', timeout: 30000 }); status = r ? r.status() : ''; }
+    catch (e) { err = String(e.message).split('\n')[0].slice(0, 120); }
+    // ready means the document is done, not that every beacon on the page has gone quiet
+    await BK.waitFor(K, { ready: true }, { timeoutMs: 10000 });
+    if (a.wait_s) await sleep(Math.min(Number(a.wait_s) || 0, 20) * 1000);
+    const v = await BK.view(K);
+    if (v.err) return 'error: could not read the page: ' + v.err;
+    S.url = v.url; S.items = v.items;
+    return `status ${status || '?'} in ${((Date.now() - t0) / 1000).toFixed(1)}s${err ? ' (note: ' + err + ')' : ''}\n` + renderView('chromium', S, v);
+  }
+  if (name === 'browser_read') {
+    const v = await BK.view(K);
+    if (v.err) return 'error: could not read the page: ' + v.err;
+    S.url = v.url; S.items = v.items;
+    return renderView('chromium', S, v);
+  }
+  if (name === 'browser_click') {
+    const r = await BK.click(K, a.target);
+    if (!r.ok) return 'error: ' + r.why;
+    if (r.navigated) await BK.waitFor(K, { ready: true }, { timeoutMs: 12000 }); else await sleep(250);
+    const v = await BK.view(K);
+    if (v.err) return 'clicked ' + r.found.name + ' but could not read the page after it: ' + v.err;
+    S.url = v.url; S.items = v.items;
+    return `clicked ${r.found.name} "${r.found.label}"${r.navigated ? ' (page changed)' : ''}\n` + renderView('chromium', S, v);
+  }
+  if (name === 'browser_type') {
+    const text = pwSub(a.text);
+    const r = await BK.fill(K, a.target, text, { submit: !!a.submit });
+    if (!r.ok) return 'error: ' + r.why;
+    if (r.submitted) await BK.waitFor(K, { ready: true }, { timeoutMs: 12000 });
+    if (a.submit) {
+      const v = await BK.view(K);
+      if (!v.err) { S.url = v.url; S.items = v.items; return BK.describeFill(r, a.target) + '\n' + renderView('chromium', S, v); }
+    }
+    return BK.describeFill(r, a.target) + (r.tried && r.tried.length ? ' (earlier attempts: ' + r.tried.join('; ') + ')' : '');
+  }
+  if (name === 'browser_select') {
+    const tag = await BK.evaluate(K, `const el = __deep(__a[0]); return el ? el.tagName : '';`, [String(a.target)]).catch(() => '');
+    const r = String(tag).toUpperCase() === 'SELECT' ? await BK.selectNative(K, a.target, a.value) : await BK.pick(K, a.target, a.value);
+    if (!r.ok) return 'error: ' + (r.why || 'could not select') + (r.saw ? ' (options: ' + r.saw.join(', ') + ')' : '');
+    await sleep(150);
+    return 'selected "' + String(r.picked || a.value) + '" in ' + String(a.target).slice(0, 40) + ' (' + (r.how || 'native') + ')';
+  }
+  if (name === 'browser_wait') {
+    const c = a.selector ? { selector: a.selector, gone: !!a.gone } : a.text ? { text: a.text } : { ready: true };
+    const r = await BK.waitFor(K, c, { timeoutMs: Math.min((Number(a.timeout_s) || 20) * 1000, 90000) });
+    return r.ok ? 'waited: ' + JSON.stringify(c) + ' is true' : 'error: ' + r.why;
+  }
+  return 'unknown browser tool';
+}
+
+
+// ---- The form path: real Chrome under Playwright (pwk.js) ----
+// Anything that fills, clicks through a form, selects, uploads, signs in or walks a multi-step flow
+// runs here. Obscura stays the fast reader; this is the engine that has to be reliable.
+async function actPw(S, name, a) {
+  const page = S.page;
+  S.used = Date.now(); S.dead = false;
+  const head = `[engine pw]${S.note ? ' ' + S.note : ''}`;
+  if (name === 'browser_open') {
+    let u = String(a.url || ''); if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+    if (BAD.test(new URL(u).hostname)) return 'refused: private address';
+    S.lastUrl = u; const t0 = Date.now();
+    let status = 0, err = '';
+    try { status = await PW.goto(page, u); } catch (e) { err = String(e.message).split('\n')[0].slice(0, 140); }
+    await PW.waitFor(page, { ready: true }, { timeoutMs: 12000 });
+    if (a.wait_s) await sleep(Math.min(Number(a.wait_s) || 0, 20) * 1000);
+    const v = await PW.view(page).catch((e) => ({ err: String(e.message).slice(0, 160) }));
+    if (v.err) return 'error: could not read the page: ' + v.err;
+    S.url = v.url; S.items = v.items;
+    return `${head}\nstatus ${status || '?'} in ${((Date.now() - t0) / 1000).toFixed(1)}s${err ? ' (note: ' + err + ')' : ''}\n` + renderView('pw', S, v);
+  }
+  if (name === 'browser_read') {
+    const v = await PW.view(page).catch((e) => ({ err: String(e.message).slice(0, 160) }));
+    if (v.err) return 'error: could not read the page: ' + v.err;
+    S.url = v.url; S.items = v.items;
+    return head + '\n' + renderView('pw', S, v);
+  }
+  if (name === 'browser_click') {
+    // verified: the click has to change the page (or the caller's expectation), not just land
+    const r = await PW.clickVerified(page, a.target);
+    if (!r.ok) return 'error: clicked but nothing changed: ' + r.why;
+    const v = await PW.view(page).catch(() => null);
+    if (!v || v.err) return 'clicked ' + String(a.target).slice(0, 50) + (r.navigated ? ' (page changed)' : '');
+    S.url = v.url; S.items = v.items;
+    return `clicked ${String(a.target).slice(0, 50)}${r.navigated ? ' (page changed)' : ''}\n` + renderView('pw', S, v);
+  }
+  if (name === 'browser_type') {
+    const text = pwSub(a.text);
+    const t = await PW.typeVerified(page, a.target, text).catch((e) => ({ ok: false, why: e.message.slice(0, 120) }));
+    if (!t.ok) return 'error: ' + t.why;
+    if (a.submit) {
+      const sub = await PW.submitVerified(page, 'Submit').catch((e) => ({ ok: false, why: e.message.slice(0, 120) }));
+      if (!sub.ok) return 'typed (' + t.how + ') but the form did not submit: ' + sub.why;
+      await PW.waitFor(page, { ready: true }, { timeoutMs: 12000 });
+      const v = await PW.view(page).catch(() => null);
+      if (v && !v.err) { S.url = v.url; S.items = v.items; return 'typed (' + t.how + ') and submitted (' + sub.how + ')\n' + renderView('pw', S, v); }
+      return 'typed (' + t.how + ') and submitted (' + sub.how + ')';
+    }
+    return 'typed into ' + String(a.target).slice(0, 40) + ' (' + t.how + '), value now ' + JSON.stringify(String(t.value).slice(0, 60));
+    if (a.submit) {
+      await PW.waitFor(page, { ready: true }, { timeoutMs: 12000 });
+      const v = await PW.view(page).catch(() => null);
+      if (v && !v.err) { S.url = v.url; S.items = v.items; return 'filled ' + String(a.target).slice(0, 40) + ' (' + r.how + ')' + (r.submitted ? ', form submitted' : '') + '\n' + renderView('pw', S, v); }
+    }
+    return 'filled ' + String(a.target).slice(0, 40) + ' (' + r.how + '), value now ' + (String(r.value).length > 60 ? String(r.value).slice(0, 60) + '…' : JSON.stringify(String(r.value))) + (r.tried && r.tried.length ? ' (earlier: ' + r.tried.join('; ') + ')' : '');
+  }
+  if (name === 'browser_select') {
+    const r = await PW.select(page, a.target, a.value);
+    if (!r.ok) return 'error: ' + (r.why || 'could not select') + (r.saw ? ' (options: ' + r.saw.join(', ') + ')' : '');
+    return 'selected "' + String(r.picked || a.value) + '" in ' + String(a.target).slice(0, 40) + ' (' + (r.how || 'native') + ')';
+  }
+  if (name === 'browser_wait') {
+    const c = a.selector ? { selector: a.selector, gone: !!a.gone } : a.text ? { text: a.text } : { ready: true };
+    const r = await PW.waitFor(page, c, { timeoutMs: Math.min((Number(a.timeout_s) || 20) * 1000, 90000) });
+    return r.ok ? 'waited: ' + JSON.stringify(c) + ' is true' : 'error: ' + r.why;
+  }
+  return 'unknown browser tool';
+}
+
 // every browser action gets a hard time limit, so one stuck call cannot silently block a whole chat turn or job
 const withActTimeout = (p, name, a) => {
   // heavy pages (Google sign-in, bank portals) can legitimately take a while; a submit gets longer still
@@ -318,6 +534,8 @@ const withActTimeout = (p, name, a) => {
 };
 async function act(S, name, a) {
   const p = S.page;
+  if (S.engine === 'pw') return await PW.exclusive(() => actPw(S, name, a), name);
+  if (S.engine === 'chromium') return await actChrome(S, name, a);
   if (name === 'browser_open') {
     let u = String(a.url || ''); if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
     if (BAD.test(new URL(u).hostname)) return 'refused: private address';
@@ -466,7 +684,7 @@ export async function goodShot(p, { full = false, reload = false, url = '' } = {
   for (let att = 1; att <= 3; att++) {
     try {
       if (att === 2 && url) await p.goto(url, { waitUntil: 'load', timeout: 30000 }).catch(() => {});
-      await p.waitForNetworkIdle({ idleTime: 900, timeout: 15000 }).catch(() => {});
+      try { const K0 = await BK.kit(p); await BK.waitFor(K0, { ready: true }, { timeoutMs: 12000 }); } catch {}
       await sleep(att === 1 ? 800 : 3500);
       const h = await pageHealth(p); const why = [];
       if (h.ready !== 'complete') why.push('not fully loaded');
@@ -539,7 +757,7 @@ export async function liveFrame(force) {
     // bring it to the middle before he ever sees the picture, so his first tap lands on it
     if (!liveFrame.wt || now - liveFrame.wt > 4000) {
       liveFrame.wt = now;
-      await p.evaluate(() => {
+      await withTimeout(p.evaluate(() => {
         const w = [...document.querySelectorAll('iframe')].find((f) => /challenges\.cloudflare\.com|turnstile|hcaptcha|recaptcha/i.test(f.src || ''));
         if (!w) return;
         // The widget needs 300x65. Sites that style its container narrower clip the box and the text,
@@ -552,9 +770,9 @@ export async function liveFrame(force) {
         }
         const r = w.getBoundingClientRect();
         if (r.top < 40 || r.bottom > innerHeight - 40 || r.left < 0 || r.right > innerWidth) w.scrollIntoView({ block: 'center', inline: 'center' });
-      }).catch(() => {});
+      }), 5000, 'live widget probe').catch(() => {});
     }
-    const b = await p.screenshot({ type: 'jpeg', quality: 55 }); frameCache.buf = b; frameCache.t = Date.now(); frameCache.fails = 0; return b; }
+    const b = await withTimeout(p.screenshot({ type: 'jpeg', quality: 55 }), 8000, 'live screenshot'); frameCache.buf = b; frameCache.t = Date.now(); frameCache.fails = 0; return b; }
   catch (e) {
     // a failed capture must never blank his view: keep showing the last good frame, and after a few
     // failures in a row reload the page, because that is what recovers a stuck renderer.
@@ -569,6 +787,10 @@ export async function liveFrame(force) {
       const last = (S && (S.lastUrl || S.url)) || '';
       console.log('live frame failed twice, rebuilding the live session on ' + last);
       try { await withLive(() => S && S.page ? S.page.close() : null); } catch {}
+      // a browser whose renderer stopped answering must be replaced, not reused: newPage on a wedged
+      // browser hangs too, which is how the live view stayed blank for good.
+      try { await chromeBr?.close(); } catch {}
+      chromeBr = null;
       sessions.delete(sid);
       withLive(async () => {
         const S2 = await sess(sid, 'chromium');
@@ -777,7 +999,7 @@ async function browserFlow(a, ctx = {}) {
         // a flow that fills or clicks is a form flow: Chromium, always. The light engine has no form
         // fields, and one wasted pass per account is one account not created.
         const wantsForm = steps.some((x) => /^(fill|type|click|submit)$/i.test(String(x.op || '')));
-        out = await browserTool('browser_open', { url: st.url, wait_s: st.wait_s, engine: st.engine || (wantsForm ? 'chromium' : undefined) }, ctx);
+        out = await browserTool('browser_open', { url: st.url, wait_s: st.wait_s, engine: st.engine || (wantsForm ? 'pw' : undefined) }, ctx);
         // a captcha on the landing page gets its chance to clear itself, and if it does not the flow says
         // so by name here instead of failing later at a field that never appears
         if (a.captcha !== false) {
@@ -791,6 +1013,8 @@ async function browserFlow(a, ctx = {}) {
       }
       else if (op === 'fill' || op === 'type') out = await browserTool('browser_type', { target: st.target, text: st.text, submit: !!st.submit }, ctx);
       else if (op === 'click') out = await browserTool('browser_click', { target: st.target }, ctx);
+      else if (op === 'select' || op === 'pick') out = await browserTool('browser_select', { target: st.target, value: st.value ?? st.text }, ctx);
+      else if (op === 'wait_selector') out = await browserTool('browser_wait', { selector: st.selector || st.target, gone: !!st.gone, timeout_s: st.timeout_s }, ctx);
       else if (op === 'read') out = await browserTool('browser_read', {}, ctx);
       else if (op === 'wait') { const ms = Math.min(Number(st.ms) || 2000, 20000); await new Promise((r) => setTimeout(r, ms)); out = 'waited ' + ms + 'ms'; }
       else if (op === 'wait_text' || op === 'wait_for') {
@@ -811,20 +1035,30 @@ async function browserFlow(a, ctx = {}) {
 
 export async function browserTool(name, a, ctx = {}) {
   const sid = ctx.sid || 'chat';
+  recycleIdle().catch(() => {});
   if (name === 'browser_flow') return browserFlow(a, ctx);
   if (name !== 'browser_screenshot' && budgetHit(sid)) return 'RUNAWAY GUARD hit (400 browser actions or 45 minutes in this one task), not a normal limit. Do not keep going in this turn: tell him in short Hinglish what you found, what is left, and that the rest can continue as a background job (start_job).';
   if (name === 'browser_screenshot' && a.selector) {
     const S = sessions.get(sid); const p0 = S && S.page;
     if (!p0) return 'error: no page open yet. Open one with browser_open first.';
-    const el = await withChrome(() => p0.$(String(a.selector)));
-    if (!el) return 'error: nothing on the page matches ' + String(a.selector).slice(0, 80);
     let buf = null;
-    try { buf = await withChrome(() => el.screenshot({ type: 'png' })); } catch (e) { return 'error: could not screenshot that element: ' + String(e.message || e).slice(0, 120); }
+    try {
+      const r = await withChrome(async () => { const K1 = await BK.kit(p0); return BK.shot(K1, { selector: String(a.selector) }); });
+      if (!r.ok) return 'error: ' + r.why;
+      buf = r.buf;
+    } catch (e) { return 'error: could not screenshot that element: ' + String(e.message || e).slice(0, 120); }
     if (!buf || !buf.length) return 'error: the element screenshot came back empty';
     for (const f of ctx.images || []) await f(buf, 'element ' + String(a.selector).slice(0, 80));
     return 'element screenshot sent (' + buf.length + ' bytes) for ' + String(a.selector).slice(0, 80);
   }
   if (name === 'browser_screenshot') {
+    const Spw = sessions.get(sid);
+    if (Spw && Spw.engine === 'pw') {
+      const r = await PW.shot(Spw.page, { full: a.full, selector: a.selector }).catch((e) => ({ ok: false, why: String(e.message).slice(0, 140) }));
+      if (!r.ok) return 'screenshot NOT sent: ' + r.why;
+      for (const f of ctx.images || []) await f(r.buf, String(a.selector || Spw.url || '').slice(0, 120));
+      return 'screenshot sent (' + r.buf.length + ' bytes, form engine)' + (a.selector ? ' of ' + String(a.selector).slice(0, 60) : '');
+    }
     const S = sessions.get(sid); const url = S?.page?.url?.() || S?.url || ''; let buf, note = '';
     let glog = []; if (S && S.engine === 'chromium' && !S.dead) { const g = await withChrome(() => goodShot(S.page, { full: a.full, url })); buf = g.buf; glog = g.log; }
     else { if (!/^https?:/.test(url)) return 'error: no page open yet'; note = ' (re-opened the same URL in Chromium; form state from the light browser is not copied)'; const g = await withChrome(async () => { const p = await newChromePage(); try { await p.goto(url, { waitUntil: 'load', timeout: 30000 }).catch(() => {}); return await goodShot(p, { full: a.full, url }); } finally { await p.close().catch(() => {}); } }); buf = g.buf; glog = g.log; }
@@ -837,8 +1071,9 @@ export async function browserTool(name, a, ctx = {}) {
     const sid = String(a.sid || 'chat');
     if (act === 'export') { const r = await profileExport(sid); return r.error ? 'browser_profile: ' + r.error : 'profile exported: ' + r.file + ' (' + r.bytes + ' bytes, ' + r.cookies + ' cookies, ' + r.origins + ' origins)' + (r.note ? ' - ' + r.note : ''); }
     if (act === 'close') { const r = await profileClose(sid); return 'profile closed: ' + (r.closed ? 'yes' : 'there was no session "' + sid + '"') + (r.remaining.length ? '; still open: ' + r.remaining.join(', ') : '; nothing open now'); }
-    const rows = profileList();
-    return rows.length ? 'browser sessions:\n' + rows.map((r) => '- ' + r.sid + ' | ' + r.engine + ' | ' + (r.open ? 'open' : 'dead') + ' | ' + (r.url || '(no page)')).join('\n') : 'no browser sessions open';
+    const mem = `browser capacity: ${PW.memFreeMB()}MB free, one browser on this box (queued, one flow at a time); sessions:`;
+  const rows = profileList();
+    return rows.length ? mem + '\n' + rows.map((r) => '- ' + r.sid + ' | ' + r.engine + ' | ' + (r.open ? 'open' : 'dead') + ' | ' + (r.url || '(no page)')).join('\n') : 'no browser sessions open';
   }
   if (name === 'browser_captcha') {
     const S0 = sessions.get(sid); const C = await import('./captcha.js');
@@ -873,7 +1108,18 @@ export async function browserTool(name, a, ctx = {}) {
     if (found && found.err) return 'error: could not audit the page: ' + found.err;
     return a11yReport(found);
   }
-  let S = await sess(sid, (name === 'browser_open' && a.engine === 'chromium') ? 'chromium' : undefined); let lastErr;
+  if (name === 'browser_select' || name === 'browser_wait') {
+    const S0 = await sess(sid, sessions.get(sid) ? undefined : 'pw');
+    try { return await withChrome(() => withActTimeout(act(S0, name, a), name, a)); }
+    catch (e) { return 'error: ' + String(e.message || e).slice(0, 200); }
+  }
+  if ((name === 'browser_type' || name === 'browser_select') && (sessions.get(sid)?.engine === 'obscura')) {
+    const cur = sessions.get(sid)?.url || '';
+    const S1 = await sess(sid, 'pw');
+    if (/^https?:/.test(cur)) await PW.goto(S1.page, cur).catch(() => {});
+    S1.note = '(form engine, same URL)';
+  }
+  let S = await sess(sid, (name === 'browser_open' && a.engine === 'pw') ? 'pw' : undefined); let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const run = () => withActTimeout(act(S, name, a), name, a);
@@ -909,8 +1155,10 @@ export async function obscuraFetch(a) {
 export const BROWSER_TOOLS = [
   { name: 'obscura_fetch', description: 'Quick one-shot read of a URL with JavaScript rendering (Obscura): text/markdown/links/html. No state, no clicking.', parameters: { type: 'object', properties: { url: { type: 'string' }, dump: { type: 'string', description: 'text|markdown|links|html' } }, required: ['url'] } },
   { name: 'browse_look', description: 'LOOK AT A SITE in one call: opens the page, returns title, readable text and useful links, and follows the top 2-3 links itself. Use this first whenever he says look at or check this site. follow = links to open (0-4, default 2). It is a quick look; for deeper exploring (scroll, click, more pages) use the browser_ tools as much as the task needs.', parameters: { type: 'object', properties: { url: { type: 'string' }, follow: { type: 'number' }, chars: { type: 'number' } }, required: ['url'] } },
-  { name: 'browser_open', description: 'Open a URL in YOUR browser session (default engine: Obscura, light, JavaScript works; automatically falls back to Chromium if Obscura fails). Returns visible text and numbered clickable elements. Each job has its own session.', parameters: { type: 'object', properties: { url: { type: 'string' }, wait_s: { type: 'number', description: 'optional extra seconds to wait for slow JS apps (max 20)' }, engine: { type: 'string', description: "optional 'chromium' to use the Chromium engine (goes through the owner's phone IP when paired)" } }, required: ['url'] } },
+  { name: 'browser_open', description: 'Open a URL in YOUR browser session (default engine: Obscura, the fast reader; form work runs on the real Chrome + Playwright engine with engine=\'pw\', and typing or selecting moves the session there automatically). Returns visible text and numbered clickable elements. Each job has its own session.', parameters: { type: 'object', properties: { url: { type: 'string' }, wait_s: { type: 'number', description: 'optional extra seconds to wait for slow JS apps (max 20)' }, engine: { type: 'string', description: "optional 'chromium' to use the Chromium engine (goes through the owner's phone IP when paired)" } }, required: ['url'] } },
   { name: 'browser_read', description: 'Re-read the current page of your browser session (text and numbered elements).', parameters: { type: 'object', properties: {} } },
+  { name: 'browser_select', description: 'Pick a value in a dropdown. Works on a native <select> and on the ARIA combobox widgets most sites use (click open, click the option, fall back to the keyboard). Give the element number, visible text or CSS selector, and the value or option text.', parameters: { type: 'object', properties: { target: { type: 'string' }, value: { type: 'string' } }, required: ['target', 'value'] } },
+  { name: 'browser_wait', description: 'Wait for a real condition on the page instead of sleeping: a selector to appear (selector), a selector to go away (selector + gone), or a piece of text to show (text). Returns as soon as it is true or says honestly that it timed out.', parameters: { type: 'object', properties: { selector: { type: 'string' }, text: { type: 'string' }, gone: { type: 'boolean' }, timeout_s: { type: 'number' } }, required: [] } },
   { name: 'browser_click', description: 'Click an element by its number from the last browser view (or visible text / CSS selector).', parameters: { type: 'object', properties: { target: { type: 'string' } }, required: ['target'] } },
   { name: 'browser_type', description: 'Type into an input by number or CSS selector. submit=true submits the form afterwards. Only fake or user-approved data, never real passwords unless he gave them.', parameters: { type: 'object', properties: { target: { type: 'string' }, text: { type: 'string' }, submit: { type: 'boolean' } }, required: ['target', 'text'] } },
   { name: 'browser_flow', description: 'DO A WHOLE FORM IN ONE CALL: an ordered list of steps run in one browser session, so a signup or login takes 1 call instead of 15. steps: [{op:"open",url}|{op:"fill",target,text,submit}|{op:"click",target}|{op:"wait",ms}|{op:"wait_text",text,timeout_s}|{op:"read"}|{op:"submit",target}]. target is an element number from the last read, visible text, or a CSS selector. Returns what matched at every step and the final page, or a clean error naming the step that failed. Same real Chrome, persistent profile, human typing.', parameters: { type: 'object', properties: { steps: { type: 'array', items: { type: 'object' } } }, required: ['steps'] } },

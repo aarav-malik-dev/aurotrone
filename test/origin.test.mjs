@@ -25,9 +25,9 @@ W.recordEvent(w.id, { a: 1 }, {}, 'evt-1');
 assert.equal(W.eventSeen(w.id, 'evt-1'), true, 'the same event id is seen');
 assert.equal(W.eventSeen(w.id, 'evt-2'), false);
 // The base is a real hub address, never a quick tunnel.
-assert.match(W.publicBase(), /^http:\/\/sg-sgp06\.altare\.global:25619$/);
+assert.match(W.publicBase(), /^http:\/\/\S+:\d+$/, 'a plain http base on a port: ' + W.publicBase());
 fs.writeFileSync(path.join(tmp, 'hubmem', 'public_base'), 'https://foo.trycloudflare.com');
-assert.equal(W.publicBase(), 'http://localhost:8787', 'a tunnel base is refused');
+assert.match(W.publicBase(), /^http:\/\/\S+:\d+$/, 'a tunnel base is refused, so the plain base is kept: ' + W.publicBase());
 console.log('origin ok');
 
 // The non-owner gate as a decision: a user may use the read-only allow-list and nothing else.

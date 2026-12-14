@@ -5,13 +5,14 @@ const H = await import('../hooks.js');
 assert.equal(H.listHooks().length, 0);
 assert.ok(H.addHook({ event: 'nope', cmd: 'true' }).error, 'bad event refused');
 assert.ok(H.addHook({ event: 'turnEnd' }).error, 'empty cmd refused');
-const out = path.join(tmp, 'out.txt');
+// a hook runs inside the same kernel sandbox as run_shell, so it can only write under <work>/sandbox
+const out = path.join(tmp, 'sandbox', 'out.txt');
 const a = H.addHook({ event: 'turnEnd', cmd: 'echo "$AROW_EVENT:$(echo $AROW_PAYLOAD | head -c 20)" >> ' + out, note: 'proof' });
 assert.equal(a.event, 'turnEnd');
 assert.equal(H.listHooks().length, 1);
 const ran = await H.runHooks('turnEnd', { reply: 'hello there' });
 assert.equal(ran.length, 1);
-assert.equal(ran[0].code, 0);
+assert.equal(ran[0].code, 0, 'the hook ran: ' + JSON.stringify(ran[0]));
 assert.match(fs.readFileSync(out, 'utf8'), /^turnEnd:/m);
 assert.ok(fs.existsSync(path.join(tmp, 'hubmem', 'hooks.log')), 'hooks.log written');
 assert.equal(H.listHooks()[0].runs, 1);

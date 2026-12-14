@@ -75,7 +75,7 @@ export async function digest() {
 // He asked for the digest every morning by email (WhatsApp stays off). The recipient is fixed in code:
 // there is no argument that can point this at anyone else, so a bad call can only fail, never mail a
 // stranger. One send per day, recorded, so a restart or a double tick cannot mail him twice.
-export const DIGEST_TO = 'you@example.com';
+export const DIGEST_TO = 'hub@example.com';
 const MAIL_STATE = () => path.join(DATA(), 'digest-mail.json');
 const TICK_BEAT = () => path.join(DATA(), 'digest-tick.json');
 function beat() { try { fs.mkdirSync(DATA(), { recursive: true }); fs.writeFileSync(TICK_BEAT(), JSON.stringify({ at: new Date().toISOString(), pid: process.pid })); } catch {} }

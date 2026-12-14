@@ -5,7 +5,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { validateCrew, planOrder, saveCrew, loadCrew, listCrews, runCrew, setCrewRunner, crewTool, crewStatus, TOOLS_CREW, CREWNAMES } from '../crew.js';
+import { validateCrew, planOrder, saveCrew, loadCrew, listCrews, runCrew, setCrewRunner, crewTool, crewStatus, readMemory, TOOLS_CREW, CREWNAMES } from '../crew.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'hub-crew-'));
 
@@ -126,4 +126,57 @@ test('the tools report the crew and the run in plain words', async () => {
 test('the four crew tools are in the tool surface', () => {
   assert.deepEqual(TOOLS_CREW.map((t) => t.function.name), ['crew_define', 'crew_run', 'crew_status', 'crew_list']);
   for (const n of CREWNAMES) assert.ok(typeof n === 'string');
+});
+
+// Process types: sequential runs the plan as written; hierarchical puts the manager over each task and
+// lets it send one back with a note before the task counts as done.
+test('process types: sequential as written, hierarchical with a manager review', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-proc-'));
+  const def = { name: 'proc', process: 'hierarchical', manager: 'boss', roles: [
+    { name: 'boss', goal: 'review the work and say what is missing' },
+    { name: 'worker', goal: 'write the thing that was asked for' },
+  ], tasks: [{ id: 'write', description: 'write the note', role: 'worker' }] };
+  const v = validateCrew(def);
+  if (v.error) throw new Error('hierarchical crew refused: ' + v.error);
+  if (v.crew.process !== 'hierarchical') throw new Error('process not stored');
+  saveCrew(dir, def);
+
+  const calls = [];
+  setCrewRunner(async (job) => {
+    calls.push(job.review ? 'review' : 'work');
+    if (job.review) return calls.filter((c) => c === 'review').length === 1 ? { verdict: 'redo', note: 'add the date' } : { verdict: 'accept' };
+    return { result: 'the note' + (calls.filter((c) => c === 'work').length > 1 ? ', with the date' : '') };
+  });
+  const out = await runCrew(dir, 'proc');
+  if (out.error) throw new Error('run failed: ' + out.error);
+  const task = out.run.tasks[0];
+  if (task.status !== 'done') throw new Error('task ended ' + task.status);
+  if (!/with the date/.test(task.result)) throw new Error('the redo did not use the note: ' + task.result);
+  if (calls.filter((c) => c === 'work').length !== 2) throw new Error('expected one redo, got ' + calls.join(','));
+
+
+  const seq = validateCrew({ ...def, name: 'seq', process: 'sequential' });
+  if (seq.error || seq.crew.process !== 'sequential') throw new Error('sequential crew: ' + (seq.error || 'process wrong'));
+  const bad = validateCrew({ ...def, name: 'bad', process: 'hierarchical', manager: undefined });
+  if (!bad.error || !/needs a manager role/.test(bad.error)) throw new Error('a hierarchical crew without a manager was accepted');
+});
+
+test('crew_define accepts the process type from the tool call', () => {
+  const t = TOOLS_CREW.find((x) => x.function.name === 'crew_define');
+  assert.ok(t.function.parameters.properties.process, 'process is not in the crew_define schema');
+});
+
+test('a crew remembers what its last run actually finished', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-mem-'));
+  const def = { name: 'mem', roles: [{ name: 'worker', goal: 'write the note properly' }], tasks: [{ id: 'write', description: 'write the note', role: 'worker' }] };
+  saveCrew(dir, def);
+  const briefs = [];
+  setCrewRunner(async (job) => { briefs.push(job.brief); return { result: 'the note, second draft' }; });
+  const first = await runCrew(dir, 'mem');
+  assert.ok(!first.error, JSON.stringify(first.error));
+  const mem = readMemory(dir, 'mem');
+  assert.match(mem, /run .*: *\n?- write \(worker\): the note, second draft/, mem);
+  await runCrew(dir, 'mem');
+  assert.match(briefs[1], /What this crew learned on earlier runs/, 'the second run did not get the memory');
+  assert.match(briefs[1], /the note, second draft/);
 });

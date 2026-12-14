@@ -56,7 +56,12 @@ export function validateCrew(def = {}) {
   if (order.error) return order;
   const manager = slug(def.manager);
   if (manager && !byName.has(manager)) return { error: 'the manager role "' + manager + '" is not one of this crew\'s roles' };
-  return { crew: { name, manager: manager || null, roles: [...byName.values()], tasks: out, order: order.order, saved_at: new Date().toISOString() } };
+  // Process type: sequential runs the plan as written; hierarchical puts a manager role over each task,
+  // which can send one back with a note before it counts as done.
+  const process = String(def.process || 'sequential').toLowerCase();
+  if (!['sequential', 'hierarchical'].includes(process)) return { error: 'process is sequential or hierarchical, not "' + process + '"' };
+  if (process === 'hierarchical' && !manager) return { error: 'a hierarchical crew needs a manager role (set manager to one of its roles)' };
+  return { crew: { name, manager: manager || null, process, roles: [...byName.values()], tasks: out, order: order.order, saved_at: new Date().toISOString() } };
 }
 
 // Dependency order, and a named refusal when the tasks cannot be ordered.
@@ -101,6 +106,15 @@ const writeRun = (root, run) => {
 };
 export const readRun = (root, crew, runId) => { try { return JSON.parse(fs.readFileSync(runPath(root, crew, runId), 'utf8')); } catch { return null; } };
 
+// Crew memory: what this crew learned last time, so the next run does not start from nothing. It is a
+// short text per crew (data/crews/<name>/memory.md), written after a run from what actually finished.
+const memPath = (root, crew) => path.join(crewsDir(root), String(crew), 'memory.md');
+export const readMemory = (root, crew) => { try { return fs.readFileSync(memPath(root, crew), 'utf8').slice(0, 4000); } catch { return ''; } };
+export const writeMemory = (root, crew, text) => {
+  const p = memPath(root, crew);
+  try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, String(text || '').slice(0, 4000)); return true; } catch { return false; }
+};
+
 const brief = (run, task, role, crew) => {
   const earlier = run.tasks.filter((t) => t.status === 'done').map((t) => '- ' + t.id + ' (' + t.role + '): ' + String(t.result || '').slice(0, 600));
   return [
@@ -108,6 +122,7 @@ const brief = (run, task, role, crew) => {
     'Your role: ' + role.goal,
     '',
     'Your task (' + task.id + '): ' + task.description,
+    crew.memory ? '\nWhat this crew learned on earlier runs:\n' + String(crew.memory).slice(0, 1500) : '',
     earlier.length ? '\nWhat the crew has finished so far, so you do not redo it:\n' + earlier.join('\n') : '',
     '',
     'Do the task in your own workspace and report what you actually did. If you could not do something, say so plainly.',
@@ -118,6 +133,7 @@ const brief = (run, task, role, crew) => {
 export async function runCrew(root, name, opts = {}) {
   const crew = loadCrew(root, name);
   if (!crew) return { error: 'no crew called "' + String(name || '').slice(0, 40) + '" (saved crews: ' + (listCrews(root).join(', ') || 'none') + ')' };
+  crew.memory = readMemory(root, crew.name);
   if (!runner) return { error: 'no crew runner is wired in this build, so no role can actually work' };
   const runId = String(opts.runId || Date.now().toString(36));
   const run = writeRun(root, { id: runId, crew: crew.name, started_at: new Date().toISOString(), status: 'running', tasks: crew.tasks.map((t) => ({ ...t, status: 'pending', result: '', agent: '' })), order: crew.order });
@@ -151,6 +167,39 @@ export async function runCrew(root, name, opts = {}) {
     task.agent = String((r && r.agent) || '');
     task.unproven = unproven;
     writeRun(root, run);
+    // Hierarchical: the manager reads the result and either accepts it or sends it back once with a note.
+    if (crew.process === 'hierarchical' && crew.manager) {
+      const mrole = roleOf(crew.manager);
+      let review = null;
+      try {
+        review = await runner({
+          crew: crew.name, role: mrole, root, review: true,
+          task: { ...task, review_of: task.id },
+          brief: 'You are the manager of crew "' + crew.name + '". Task "' + task.id + '" (' + task.role + ') reported:\n' + String(task.result).slice(0, 1500) + '\nDecide: accept it, or send it back once with a short note saying what is missing. Reply with {"verdict":"accept"} or {"verdict":"redo","note":"..."}.',
+        });
+      } catch (e) { review = { error: String(e.message || e).slice(0, 200) }; }
+      const verdict = String((review && (review.verdict || (review.result && review.result.verdict))) || '').toLowerCase();
+      const note = String((review && (review.note || (review.result && review.result.note))) || '').slice(0, 500);
+      if (verdict === 'redo' && !task.redone) {
+        task.redone = true;
+        task.manager_note = note || '(no note)';
+        task.status = 'running';
+        writeRun(root, run);
+        let again = null;
+        try { again = await runner({ crew: crew.name, role, task, brief: brief(run, task, role, crew) + '\nThe manager sent this back once: ' + (note || 'it did not say why') + '\nFix that.' , root }); } catch (e) { again = { error: String(e.message || e).slice(0, 200) }; }
+        if (again && !again.error) {
+          task.result = String(again.result || again.summary || '(no report)').slice(0, 4000);
+          task.status = ((again.unproven || []).length) ? 'unproven' : 'done';
+          task.agent = String(again.agent || task.agent || '');
+        } else if (again && again.error) {
+          task.status = 'failed';
+          task.error = again.error;
+        }
+      } else if (verdict) {
+        task.manager_verdict = verdict;
+      }
+      writeRun(root, run);
+    }
   }
 
   const failed = run.tasks.filter((t) => t.status === 'failed' || t.status === 'blocked');
@@ -167,6 +216,10 @@ export async function runCrew(root, name, opts = {}) {
   if (failed.length) lines.push('Not done, so not reported as done: ' + failed.map((t) => t.id).join(', '));
   run.report = lines.join('\n');
   writeRun(root, run);
+  // what this run actually did becomes the crew's memory for next time (done tasks only, never a claim)
+  const learned = run.tasks.filter((t) => t.status === 'done' || t.status === 'unproven').map((t) => '- ' + t.id + ' (' + t.role + '): ' + String(t.result || '').replace(/\s+/g, ' ').slice(0, 300));
+  if (learned.length) writeMemory(root, crew.name, 'run ' + runId + ' (' + run.status + '):\n' + learned.join('\n'));
+  run.memory_used = !!crew.memory;
   return { run, report: run.report };
 }
 
@@ -183,7 +236,7 @@ export async function crewTool(name, a = {}, ctx = {}) {
       const v = saveCrew(root, a);
       if (v.error) return 'error: ' + v.error;
       const c = v.crew;
-      return 'saved crew "' + c.name + '": ' + c.roles.length + ' role(s) (' + c.roles.map((r) => r.name).join(', ') + '), ' + c.tasks.length + ' task(s) in order: ' + c.order.join(' -> ') + (c.manager ? ', manager: ' + c.manager : '');
+      return 'saved crew "' + c.name + '": ' + c.roles.length + ' role(s) (' + c.roles.map((r) => r.name).join(', ') + '), ' + c.tasks.length + ' task(s) in order: ' + c.order.join(' -> ') + (c.manager ? ', manager: ' + c.manager : '') + ', process: ' + (c.process || 'sequential');
     }
     if (name === 'crew_run') {
       const r = await runCrew(root, a.crew, { runId: a.run_id });
@@ -209,6 +262,7 @@ export const TOOLS_CREW = [
   g('crew_define', 'Ek crew banao: roles (naam, goal, apne tools) aur tasks (kaun karega, kis par depend karta hai). Loop wala plan refuse hota hai.', {
     name: { type: 'string' },
     manager: { type: 'string', description: 'optional: is role ka naam jo kaam baant-ta hai' },
+    process: { type: 'string', description: 'sequential (default: plan jaisa likha hai) ya hierarchical (manager har task ko review karta hai aur ek baar wapas bhej sakta hai; manager role chahiye)' },
     roles: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, goal: { type: 'string' }, tools: { type: 'array', items: { type: 'string' } }, provider: { type: 'string' }, model: { type: 'string' } }, required: ['name', 'goal'] } },
     tasks: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, description: { type: 'string' }, role: { type: 'string' }, depends_on: { type: 'array', items: { type: 'string' } } }, required: ['description', 'role'] } },
   }, ['name', 'roles', 'tasks']),

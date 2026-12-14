@@ -5,14 +5,14 @@ by a run whose evidence is named, or marked as unproven. Do not turn an unproven
 
 ## Where things are
 
-- Repo: `example-org/ai-hub` (branch `main`). Deployed code commit at the time of writing: `981b708`
+- Repo: `tobavuvel356/ai-hub` (branch `main`). Deployed code commit at the time of writing: `981b708`
   (the commits after it are docs only).
-- Hub: `http://localhost:8787`. Web token: `keys/webtoken` on the box; a session cookie
+- Hub: `http://sg-sgp06.altare.global:25619`. Web token: `keys/webtoken` on the box; a session cookie
   jar makes the API calls easy (`curl -b cj -c cj "$B/api/prompt-size?k=$T"`).
 - Box: app at `/home/container/app`, work dir `/home/container/work`, state `/home/container/data`
   (per-user memory in `data/users`, hub state in `data/hubmem`).
 - Deploy = `git push origin main`, then Restart on the Altare console
-  (`https://console.altare.gg/server/00000000-0000-0000-0000-000000000000`). The console button is found
+  (`https://console.altare.gg/server/1d95c428-242f-4360-a46e-3348ba86f0d9`). The console button is found
   by `execute-js` looping for a `button` whose text is exactly `Restart`; `find`/`ref` never locates it.
   The restart re-clones `app/` and `keys/` from git and kills in-flight jobs: a job interrupted by a
   restart has an unknown outcome and is never auto-retried.
@@ -117,7 +117,7 @@ What is open, in priority order:
 
 ## Decisions waiting on him
 
-- **Webhook base URL.** `webhook_add` builds `http://localhost:8787/hook/<id>`
+- **Webhook base URL.** `webhook_add` builds `http://sg-sgp06.altare.global:25619/hook/<id>`
   (repo default, overridable by `data/hubmem/public_base` or `PUBLIC_BASE`; a trycloudflare base is
   refused). If he wants a durable public URL, that is a separate decision.
 - **Who may hold a webhook URL at all.** The gate limits what a webhook turn can do, but the URL plus
@@ -237,7 +237,7 @@ so groq only takes a turn on fallback; the probe proves the request fits and is 
 runs through it. Pinning a provider for one turn is the next thing to build if that proof is wanted.
 
 Deploy note: the app dir is not a git worktree, the console Restart re-clones `app/` and `keys/` from
-`example-org/ai-hub` and `example-org/hub-keys`, so a push is live only after that Restart.
+`tobavuvel356/ai-hub` and `tobavuvel356/hub-keys`, so a push is live only after that Restart.
 
 ### 07:12 IST: a real turn on groq, and the 413 the cap does not predict
 
@@ -285,7 +285,7 @@ self-test against the hub's own test site (`/t/signup` -> form -> submit -> `/t/
 no outside account, so it is safe to continue rather than abandon. `resumableJobs()` needs a checkpoint and that
 job has none, so it cannot be resumed by the boot path; it was started again with the same task.
 
-Result, job `53564040-1`, `done` in 79s over 8 steps, summary: "Page read ke mutabik form me you@example.com
+Result, job `53564040-1`, `done` in 79s over 8 steps, summary: "Page read ke mutabik form me hub@example.com
 nahi dikha, isliye account bana nahi. Page ne kaha: status 200 ... /t/dashboard title Dashboard". So the job
 finished but the signup it was testing did not happen - the test site's own signup form is not proven, which is
 the thing to look at next, not the job queue.
@@ -404,7 +404,7 @@ it again. `hub_cfg`, written by the model while trying to build its own config e
 Installed and running on the box, blocked only on a key:
 - `PYTHONPATH=/home/container/py/lib python3 -m pip install --target /home/container/py/ag google-antigravity` (pip 26.3 lives in /home/container/py/lib; set TMPDIR to the big filesystem, the 100 MB /tmp tmpfs is not enough). 40 packages. `import google.antigravity` gives Agent, LocalAgentConfig, etc.
 - A real run reaches Google and fails at exactly one thing: `AntigravityConnectionError ... Error 400, Message: API key not valid ... reason:API_KEY_INVALID ... service:generativelanguage.googleapis.com`.
-- Gemini keys: a free AI Studio key was created on you@example.com (project `gen-lang-client-0978968464`, "Default Gemini Project") and stored on the hub as `gemini_arow` (route `/api/keyset`, boot also reads `/home/container/data/keys`). The Generative Language API is enabled in that project ("Manage" in the library).
+- Gemini keys: a free AI Studio key was created on hub@example.com (project `gen-lang-client-0978968464`, "Default Gemini Project") and stored on the hub as `gemini_arow` (route `/api/keyset`, boot also reads `/home/container/data/keys`). The Generative Language API is enabled in that project ("Manage" in the library).
 - It still refuses the key: `403 API_KEY_SERVICE_BLOCKED`, `method google.ai.generativelanguage.resolve_api_key are blocked`. The key's console page says why: "Service account required: To use Agent Platform API or Gemini API, you must create an authorization key (auth key) by binding this API key to a service account." So a Gemini call needs the key bound to a service account before Google will serve it.
 - Key rotation is ready for the day a key works: every key named `gemini`/`gemini_*` becomes its own provider with its own cooldown and its own slot in the chat and agent ladders; `work/router.log` names the key that failed and the one that served.
 
@@ -443,9 +443,9 @@ Plan, in the order it has to happen:
 ### gcloud and the Cloud Shell attempt, 11 Dec 08:45 IST
 
 Done and kept: Google Cloud SDK 595.0.0 installed under `data/google-cloud-sdk` (survives a deploy),
-and `gcloud auth login` completed for **you@example.com** through the cloud browser - the OAuth
+and `gcloud auth login` completed for **hub@example.com** through the cloud browser - the OAuth
 consent was clicked in the browser, the verification code was fed to the waiting CLI, and
-`gcloud auth list` now shows `* you@example.com`. Credentials live in `/home/container/.config/gcloud`.
+`gcloud auth list` now shows `* hub@example.com`. Credentials live in `/home/container/.config/gcloud`.
 
 Where it stops: `gcloud cloud-shell ssh` cannot run in this container, for a reason that has nothing to
 do with Google:
@@ -469,7 +469,7 @@ So the next step for `remote_shell` is one of:
 
 Cloud Shell is recorded as interactive-only, per main's call: no image change, no reinvented tunnel.
 
-`remote_shell` runs commands on `ssh-site2.example.com` (8 cores). Two things made it work:
+`remote_shell` runs commands on `ssh-arownode.alwaysdata.net` (8 cores). Two things made it work:
 - The container's `/usr/bin/ssh` and `ssh-keygen` cannot start at all (`No user exists for uid 988`),
   so the tool uses the `ssh2` Node client from `data/jsdeps` and a key generated with Node's crypto
   (PKCS#1 PEM + an ssh-rsa blob), placed at `~/.ssh/google_compute_engine`.
@@ -502,5 +502,5 @@ What it is: the hub keeps a file queue; a Colab notebook claims one job at a tim
 A context-engine change referenced the turn text from a template outside its scope. The hub booted, printed `web err TURN_TEXT is not defined`, and the panel stopped it ("Aborting automatic restart, crash detection is disabled"). It was down about four minutes, fixed by passing the text through `ADMIN_TAIL(TURN_TEXT)` and `SYSTEM(root, role, TURN_TEXT)`, then started from the console.
 Two things came out of it, both kept:
 - `node test/boot.test.mjs` imports agent.js and builds a session, so a boot-time reference error fails in a second instead of in production. Run it with the other tests before every deploy.
-- The console login expired mid-run and the vault entry `Altare login NEW (example-org)` signed it back in with `vault fill` on the login form (email ref, password ref, then Log in). Do that instead of guessing a password.
+- The console login expired mid-run and the vault entry `Altare login NEW (tobavuvel356)` signed it back in with `vault fill` on the login form (email ref, password ref, then Log in). Do that instead of guessing a password.
 Also seen in the boot log, unrelated and not chased: `setMyName false Too Many Requests` (Telegram name call throttled) and `keys wiped from disk` (the panel's own cleanup of the cloned keys dir).

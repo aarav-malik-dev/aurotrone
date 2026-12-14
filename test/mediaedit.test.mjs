@@ -72,7 +72,8 @@ ok('a test video is generated, and its duration is read with ffmpeg alone (no ff
   // the frames really are vertical: a probe frame is 720 wide and 1280 tall
   const frame = path.join(root, 'probe.png');
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', path.join(root, 'sample-9x16-1.mp4'), '-frames:v', '1', '-y', frame]);
-  const dims = execFileSync('sh', ['-c', "ffmpeg -hide_banner -i '" + frame + "' 2>&1 | grep -o '[0-9]*x[0-9]*' | head -1"], { encoding: 'utf8' }).trim();
+  // '[0-9]*x[0-9]*' matched a bare "x" on the CI runner, so the digits on both sides are required now
+  const dims = execFileSync('sh', ['-c', "ffmpeg -hide_banner -i '" + frame + "' 2>&1 | grep -oE '[0-9]{2,5}x[0-9]{2,5}' | head -1"], { encoding: 'utf8' }).trim();
   assert.equal(dims, '720x1280', 'a vertical clip is really vertical: ' + dims);
   const d = await duration(path.join(root, 'sample-9x16-1.mp4'));
   assert.ok(d > 1.5 && d < 3.5, 'clip duration ' + d);

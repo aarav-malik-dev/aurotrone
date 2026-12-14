@@ -8,17 +8,17 @@ const RECORD = () => path.join(DATA(), 'uptime.json');
 
 // His free fleet. Order matters only for reading the report.
 export const HOSTS = [
-  { name: 'alwaysdata', url: 'https://site2.example.com/', role: 'static host + SSH worker' },
-  { name: 'infinityfree-1', url: 'https://host1.example.com/', role: 'static host' },
-  { name: 'infinityfree-2', url: 'https://host2.example.com/', role: 'static host' },
-  { name: 'page.gd', url: 'https://site3.example.com/', role: 'static host' },
+  { name: 'alwaysdata', url: 'https://arownode.alwaysdata.net/', role: 'static host + SSH worker' },
+  { name: 'infinityfree-1', url: 'https://arownode.freepage.cc/', role: 'static host' },
+  { name: 'infinityfree-2', url: 'https://arownode2.freepage.cc/', role: 'static host' },
+  { name: 'page.gd', url: 'https://arownode3.page.gd/', role: 'static host' },
   { name: 'pythonanywhere', url: 'https://arownode.pythonanywhere.com/', role: 'python host' },
   { name: 'render-web', url: 'https://arow-health.onrender.com/', role: 'app host (sleeps when idle)' },
   { name: 'render-static', url: 'https://arow-health-static.onrender.com/', role: 'static host' },
-  { name: 'cf-worker', url: 'https://arow-health.example-cf.workers.dev/', role: 'edge worker' },
-  { name: 'cf-worker-node', url: 'https://arow-health-node.example-cf.workers.dev/', role: 'edge worker' },
+  { name: 'cf-worker', url: 'https://arow-health.arowaimodel-cf.workers.dev/', role: 'edge worker' },
+  { name: 'cf-worker-node', url: 'https://arow-health-node.arowaimodel-cf.workers.dev/', role: 'edge worker' },
   { name: 'netlify', url: 'https://arow-health.netlify.app/', role: 'static host' },
-  { name: 'neocities', url: 'https://site.example.com/', role: 'static host' },
+  { name: 'neocities', url: 'https://arownode.neocities.org/', role: 'static host' },
 ];
 
 export const allowed = (url) => HOSTS.some((h) => h.url === url);

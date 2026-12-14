@@ -1,7 +1,7 @@
 // Four small answer tools, each on a free keyless source: weather, currency, pincode, wiki.
 // No key, no account, no paid endpoint. Every call says where the answer came from, and a source that
 // answers with something unexpected is reported as such instead of being dressed up as a result.
-const UA = 'arow-hub/1.0 (+https://github.com/example-org/ai-hub)';
+const UA = 'arow-hub/1.0 (+https://github.com/tobavuvel356/ai-hub)';
 const j = async (url, ms = 12000) => {
   const r = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(ms) });
   if (!r.ok) throw new Error('source answered ' + r.status);
@@ -292,7 +292,7 @@ export async function domainCheck(a = {}) {
 
 
 // ---- arXiv, and places (both keyless) ----
-const UA2 = 'arow-hub/1.0 (+https://github.com/example-org/ai-hub)';
+const UA2 = 'arow-hub/1.0 (+https://github.com/tobavuvel356/ai-hub)';
 export async function arxiv(a = {}) {
   const q = String(a.query || '').trim();
   if (!q) return 'error: need a query';

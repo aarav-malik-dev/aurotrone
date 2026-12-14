@@ -39,6 +39,9 @@ export function startHttpAdapter({ port = 0, host = '127.0.0.1', token, path = '
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { return send(400, { error: 'body must be JSON' }); }
       const inbound = normalizeInbound({ platform: 'http', ...body });
       if (inbound.error) return send(400, { error: inbound.error });
+      // Belt and braces: a request with no real sender id is refused here too, so nothing downstream
+      // can compare an empty id against an empty owner id.
+      if (!inbound.user || !String(inbound.user.id || '').trim()) return send(400, { error: 'no user id' });
       try {
         const out = await answer(inbound, deps);
         return send(out.error ? 500 : 200, out);

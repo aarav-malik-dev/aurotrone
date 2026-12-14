@@ -4,6 +4,7 @@
 // a skill name must match the skill library's own rule, a file must sit in references/, templates/ or
 // scripts/, nothing may carry a secret, and nothing may be larger than the library allows.
 import fs from 'node:fs';
+import { invalidateSkillIndex } from './skills.js';
 import path from 'node:path';
 import { SKILLS_ROOT, listSkills, parseSkill } from './skills.js';
 
@@ -97,5 +98,6 @@ export function installBundle(b, { overwrite = false } = {}) {
     }
     installed.push(s.name);
   }
+  invalidateSkillIndex();
   return { installed, skipped };
 }

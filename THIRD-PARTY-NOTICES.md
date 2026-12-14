@@ -183,3 +183,77 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+### Repo map (reimplemented as repomap.js)
+Source: https://github.com/Aider-AI/aider
+
+The MIT License
+
+Copyright (c) 2023 Paul Gauthier
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+### Outbound egress policy and approval modes (reimplemented as egress.js, planmode.js)
+Source: https://github.com/block/goose
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+the files in this project except in compliance with the License. You may obtain
+a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+
+The design reimplemented here (an egress allow list with open/strict modes, and
+an approvals mode over dangerous commands) comes from that project. No code,
+dependency, hosted service or account of theirs is used or redistributed.
+
+### Skill audit and prompt-skill index (reimplemented as skillaudit.js)
+Source: https://github.com/NousResearch/hermes-agent
+
+MIT License, Copyright (c) 2025 Nous Research (full text reproduced at the top of
+this file). The audit rules and the review-before-use step are this repository's
+own code.
+
+### PII redaction (reimplemented as privacy.js)
+Design reference: the redaction checklist in
+https://github.com/microsoft/autogen (documentation, CC-BY-4.0) was read for the
+list of what counts as personal data; only the idea was used, no text from it is
+copied, and no autogen code is included. Its code licence (MIT, LICENSE-CODE) is
+reproduced here for the record:
+
+MIT License, Copyright (c) Microsoft Corporation. All rights reserved.
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions: the above copyright notice and this
+permission notice shall be included in all copies or substantial portions of the
+Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+
+### Retrieval with reranking (reimplemented as rerank.js)
+Design reference: https://github.com/agno-agi/agno (Mozilla Public License 2.0).
+No agno code is included; the BM25 + phrase/proximity rerank here is this
+repository's own implementation.

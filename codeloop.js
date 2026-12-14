@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { wrap as sandboxWrap } from './sandbox.js';
 
 const TASKS = '.tasks';
 const taskDir = (root, id) => path.join(root, TASKS, String(id || 'default').replace(/[^\w.-]/g, '_'));
@@ -31,7 +32,8 @@ const inside = (root, p) => {
 };
 
 const sh = (cmd, cwd, timeoutMs = 120000) => new Promise((res) => {
-  execFile('bash', ['-lc', cmd], { cwd, timeout: timeoutMs, maxBuffer: 1 << 20 }, (e, so, se) => {
+  const w = sandboxWrap(cmd, cwd);
+  execFile(w.file, w.args, { cwd: w.cwd, timeout: timeoutMs, maxBuffer: 1 << 20 }, (e, so, se) => {
     const out = String(so || '') + String(se || '');
     res({ code: e && typeof e.code === 'number' ? e.code : e ? 1 : 0, out: out.slice(-8000), killed: !!(e && e.killed) });
   });

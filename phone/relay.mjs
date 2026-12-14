@@ -1,6 +1,6 @@
 // Runs on the phone (Termux, node). Only dials OUT; keeps idle tunnels open; each request is a plain TCP hop from this phone. No browser, no inbound ports.
 import http from 'node:http'; import net from 'node:net'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-const HOST = process.env.RELAY_HOST || 'localhost', PORT = +(process.env.RELAY_PORT || 25619), N = +(process.env.RELAY_POOL || 6);
+const HOST = process.env.RELAY_HOST || 'sg-sgp06.altare.global', PORT = +(process.env.RELAY_PORT || 25619), N = +(process.env.RELAY_POOL || 6);
 const SF = path.join(os.homedir(), '.relay-secret'); let secret = ''; try { secret = fs.readFileSync(SF, 'utf8').trim(); } catch {}
 let open = 0, served = 0, bad = 0;
 function park() {

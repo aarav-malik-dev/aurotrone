@@ -26,6 +26,14 @@ export const listAdapters = () => [...registry.values()];
 export const adaptersWith = (cap) => listAdapters().filter((a) => a.caps[cap]);
 
 // One inbound message from any platform, in the same shape.
+// Role for one inbound sender. Admin only when the hub has an owner id AND this sender is exactly it;
+// an unset owner id never matches anybody, so a blank id cannot become the admin.
+export function roleFor(userId, ownerId) {
+  const u = String(userId == null ? '' : userId).trim();
+  const o = String(ownerId == null ? '' : ownerId).trim();
+  return (u && o && u === o) ? 'admin' : 'user';
+}
+
 export function normalizeInbound(raw = {}) {
   const platform = String(raw.platform || '').trim();
   const chatId = raw.chat_id ?? raw.chatId ?? raw.chat?.id;
@@ -33,6 +41,9 @@ export function normalizeInbound(raw = {}) {
   const text = String(raw.text ?? raw.message ?? '').trim();
   if (!platform) return { error: 'no platform' };
   if (chatId == null || chatId === '') return { error: 'no chat id' };
+  // An empty id used to fall through to the owner comparison and match an unset OWNER_ID, which
+  // handed out an admin session. A message must carry a real sender id; there is no default.
+  if (userId == null || String(userId).trim() === '') return { error: 'no user id' };
   if (!text) return { error: 'empty message' };
   return {
     platform,

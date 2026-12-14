@@ -26,6 +26,9 @@ console.log(JSON.stringify({ ok: true, code: 0, stdout: out, stderr: '' }));
 `);
 process.env.HUB_RSHELL = fake;
 const D = await import('../deploy.js');
+// The expected host urls come from the module's own table, so a different host config cannot make this
+// test lie, and no hostname is baked into the test.
+const hostUrl = (id) => (D.HOSTS || []).find((h) => h.id === id)?.public || '';
 
 let pass = 0;
 const t = async (name, fn) => {
@@ -50,7 +53,7 @@ await t('an empty page never reaches the host', async () => {
 await t('a good deploy returns the URL, the host and the path, and records it', async () => {
   const r = await D.deploy({ name: 'demo-page', html: '<!doctype html><h1>hi</h1>' });
   assert.equal(r.host, 'alwaysdata');
-  assert.match(r.url, /^https:\/\/arownode\.alwaysdata\.net\/demo-page\/$/);
+  assert.match(r.url, new RegExp('^' + hostUrl('alwaysdata').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/demo-page/$'));
   assert.match(r.marker, /^arow-build-[0-9a-f]{12}$/, 'every deploy is stamped with a build marker');
   assert.match(r.path, /^\/home\/arownode\/www\/demo-page\/index\.html$/);
   const rec = JSON.parse(fs.readFileSync(path.join(dir, 'deploys.json'), 'utf8'));
@@ -69,7 +72,7 @@ await t('a deploy records when it expires and which host served it', async () =>
 
 await t('the hosts action shows every free host and which ones are actually wired', async () => {
   const out = D.hosts();
-  assert.match(out, /8 of 11 wired/);
+  assert.match(out, /9 of 11 wired/);
   assert.match(out, /alwaysdata\s+\| WIRED/);
   assert.match(out, /render-static\s+\| not wired/);
   assert.match(out, /infinityfree-1\s+\| WIRED/);
@@ -120,7 +123,7 @@ await t('an ftp host uploads to htdocs/<slug>/index.html and never anywhere else
   process.env.HUB_FTPUP = stub;
   const r = await D6.deploy({ name: 'ftp-demo', html: '<h1>f</h1>', host: 'infinityfree-1' });
   assert.equal(r.path, 'htdocs/ftp-demo/index.html');
-  assert.equal(r.url, 'https://host1.example.com/ftp-demo/');
+  assert.equal(r.url, hostUrl('infinityfree-1') + '/ftp-demo/', 'the url comes from the host table: ' + r.url);
   assert.equal(r.host, 'infinityfree-1');
 });
 
@@ -163,7 +166,7 @@ await t('neocities writes only under <slug>/index.html, never the site root', as
     const r = await D.deploy({ name: 'nc-demo', html: '<h1>nc</h1>', host: 'neocities' });
     assert.equal(r.host, 'neocities');
     assert.equal(r.path, '/nc-demo/index.html');
-    assert.match(r.url, /^https:\/\/arownode\.neocities\.org\/nc-demo\/$/);
+    assert.match(r.url, new RegExp('^' + hostUrl('neocities').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/nc-demo/$'));
     assert.equal(seen.length, 1);
     assert.equal(seen[0].url, 'https://neocities.org/api/upload');
     assert.equal(seen[0].method, 'POST');

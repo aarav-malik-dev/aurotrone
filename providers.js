@@ -187,13 +187,16 @@ export function registerBuiltins(keydir = process.env.HUB_KEYDIR || '/home/sandb
   // Gemini keys, one provider per key, so each key has its own cooldown and its own failover slot.
   // A key is picked up by name: `gemini` today, `gemini_arow` / `gemini_tobu` when the owner's two
   // AI Studio keys are stored. No code change is needed to add a key, only the key.
-  const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/openai';
+  // Google blocks this hub's egress location (400 FAILED_PRECONDITION, "User location is not supported"),
+  // so Gemini calls go through our own Cloudflare Worker relay (deploy.js 'cf' adapter pattern) which
+  // forwards the same path to generativelanguage.googleapis.com. HUB_GEMINI_BASE overrides it.
+  const GEMINI_BASE = String(process.env.HUB_GEMINI_BASE || 'https://arow-gemini-relay.arowaimodel-cf.workers.dev/v1beta/openai').replace(/\/+$/, '');
   const gemNames = Object.keys(globalThis.__HUBKEYS || {}).filter((n) => /^gemini(_|$)/i.test(n));
   for (const n of gemNames) {
     try {
       registerProvider({ id: n.toLowerCase(), name: 'Google Gemini (' + n + ')', base: GEMINI_BASE, ctx: 120000, freeOnly: true,
-        key: () => readKey(n), caps: { tools: true, vision: true }, prefer: [/gemini-2\.5-flash/i, /gemini-2\.0-flash/i],
-        fallbackModels: ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'] });
+        key: () => readKey(n), caps: { tools: true, vision: true }, prefer: [/gemini-3\.5-flash-lite/i, /gemini-3/i, /gemini-2\.5-flash/i],
+        fallbackModels: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash'] });
     } catch (e) { console.log('gemini key ' + n + ' not registered: ' + e.message); }
   }
   // any OpenAI-compatible endpoint the owner has a key for, added by config file only

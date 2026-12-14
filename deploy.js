@@ -15,17 +15,17 @@ const CHUNK = 3000;
 // Every free host in his fleet, with the role it should play and whether this hub can actually reach it.
 // Only a host with an adapter is ever used; the rest are listed so the gap is visible instead of guessed.
 export const HOSTS = [
-  { id: 'alwaysdata', role: 'static host, always on, SSH worker', adapter: 'ssh', public: 'https://site2.example.com', root: '~/www' },
-  { id: 'neocities', role: 'static host, 1 GB', adapter: 'nc', public: 'https://site.example.com' },
-  { id: 'netlify', role: 'static host, 300 credits/mo', adapter: 'nl', public: 'https://previews.example.com', site: '00000000-0000-0000-0000-000000000000' },
-  { id: 'cf-worker', role: 'edge worker, 100k req/day', adapter: 'cf', public: 'https://{name}.{subdomain}.workers.dev', account: '00000000000000000000000000000000' },
+  { id: 'alwaysdata', role: 'static host, always on, SSH worker', adapter: 'ssh', public: 'https://arownode.alwaysdata.net', root: '~/www' },
+  { id: 'neocities', role: 'static host, 1 GB', adapter: 'nc', public: 'https://arownode.neocities.org' },
+  { id: 'netlify', role: 'static host, 300 credits/mo', adapter: 'nl', public: 'https://arow-previews.netlify.app', site: '9ec55ab3-579f-47c4-b262-66198f40c613' },
+  { id: 'cf-worker', role: 'edge worker, 100k req/day', adapter: 'cf', public: 'https://{name}.{subdomain}.workers.dev', account: '424265d03567a77b82582ddba0845105' },
   { id: 'render-static', role: 'static host, never sleeps', adapter: null, public: 'https://arow-health-static.onrender.com', needs: 'no static site in this Render account - its one service is a Node app whose deploy is failing, and a deploy hook there cannot publish a page' },
   { id: 'pythonanywhere', role: 'python host, 512 MB disk', adapter: 'pa', public: 'https://arownode.pythonanywhere.com' },
-  { id: 'infinityfree-1', role: 'PHP host, 5 GB disk', adapter: 'ftp', public: 'https://host1.example.com', ftpHost: 'ftpupload.net', ftpUser: 'ftpuser1', pwFile: 'ftp-infinityfree-1' },
-  { id: 'infinityfree-2', role: 'PHP host, 5 GB disk', adapter: 'ftp', public: 'https://host2.example.com', ftpHost: 'ftpupload.net', ftpUser: 'ftpuser2', pwFile: 'ftp-infinityfree-2' },
-  { id: 'page.gd', role: 'static host', adapter: 'ftp', public: 'https://site3.example.com', ftpHost: 'ftpupload.net', ftpUser: 'ftpuser3', pwFile: 'ftp-pagegd' },
+  { id: 'infinityfree-1', role: 'PHP host, 5 GB disk', adapter: 'ftp', public: 'https://arownode.freepage.cc', ftpHost: 'ftpupload.net', ftpUser: 'if0_43664363', pwFile: 'ftp-infinityfree-1' },
+  { id: 'infinityfree-2', role: 'PHP host, 5 GB disk', adapter: 'ftp', public: 'https://arownode2.freepage.cc', ftpHost: 'ftpupload.net', ftpUser: 'if0_43664555', pwFile: 'ftp-infinityfree-2' },
+  { id: 'page.gd', role: 'static host', adapter: 'ftp', public: 'https://arownode3.page.gd', ftpHost: 'ftpupload.net', ftpUser: 'if0_43664562', pwFile: 'ftp-pagegd' },
   { id: 'render-web', role: 'app host, sleeps when idle', adapter: null, public: 'https://arow-health.onrender.com', needs: 'no app named arow-health in this Render account' },
-  { id: 'cf-worker-node', role: 'edge worker', adapter: null, public: 'https://arow-health-node.example-cf.workers.dev', needs: 'Cloudflare API token' },
+  { id: 'cf-worker-node', role: 'edge worker', adapter: 'cf', public: 'https://arow-health-node.arowaimodel-cf.workers.dev', account: '424265d03567a77b82582ddba0845105' },
 ];
 
 export const wired = () => HOSTS.filter((h) => h.adapter);

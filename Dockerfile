@@ -4,17 +4,18 @@ FROM ghcr.io/pterodactyl/yolks:nodejs_20
 
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      xvfb x11-xkb-utils xauth \
-      libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcups2 \
-      libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxext6 libxshmfence1 \
-      libgbm1 libpango-1.0-0 libcairo2 libasound2 libxss1 libxtst6 \
-      fonts-liberation fonts-noto-color-emoji ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+# The yolks nodejs image is Alpine (its shell is /bin/ash), so this used to die at once with exit 127:
+# there is no apt-get in it. Alpine package names from here on, and the check below is what proves the
+# binaries landed instead of trusting apk's exit code.
+RUN apk add --no-cache \
+      xvfb xkeyboard-config xkbcomp \
+      nss nspr at-spi2-core cups-libs \
+      libxkbcommon libxcomposite libxdamage libxfixes libxrandr libxext libxshmfence \
+      mesa-gbm pango cairo alsa-lib \
+      ttf-liberation font-noto-emoji ca-certificates
 
 # sanity check at build time: if either binary is missing the build fails here, not at runtime
-RUN test -x /usr/bin/Xvfb && test -x /usr/bin/xkbcomp
+RUN test -x /usr/bin/Xvfb && command -v xkbcomp
 
 USER container
 WORKDIR /home/container

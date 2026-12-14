@@ -1,5 +1,5 @@
 // Durable state: everything Arow learns about itself and its users lives in the private repo
-// (example-org/hub-memory), so a restart, a wiped container or a fresh clone loses nothing.
+// (tobavuvel356/hub-memory), so a restart, a wiped container or a fresh clone loses nothing.
 // Restored at startup before any session is used; synced in the background when it changes.
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
 import { read as gread, write as gwrite } from './gitstore.js';

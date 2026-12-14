@@ -64,3 +64,23 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------
+Sculta - https://github.com/wrong-nebula/sculta   (npm package: sculta-3d)
+Copyright (c) the Sculta authors. License: GNU General Public License v3.0.
+
+Arow does not copy, vendor or link Sculta's code. It runs Sculta as its own
+separate program: installed on demand from npm (`npx -y -p sculta-3d
+sculta-mcp`, nothing checked in here) and spoken to over the MCP stdio protocol
+(JSON-RPC). Two separate programs talking over a pipe is not a derived work, so
+Arow's own source stays under its own license.
+
+What Arow keeps is only the start command in data/hubmem/mcp.json and the part
+scripts written for Sculta, which are Arow's own text.
+
+GPL-3.0 conditions that WOULD apply, written down so nobody trips over them:
+if Sculta's code is ever copied into this repository, or a modified Sculta is
+distributed, then that copy is GPL-3.0: its complete corresponding source must
+be offered under GPL-3.0, the copyright notices kept, and any change marked.
+Nothing in this repository does that today, and it should stay that way - use
+it over MCP, do not paste its source in.

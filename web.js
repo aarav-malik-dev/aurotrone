@@ -5,11 +5,13 @@ import { testsite } from './testsite.js';
 import { liveFrame, liveAct, liveSize, liveOpen, frameAge } from './browser.js';
 import fs from 'node:fs'; import path from 'node:path';
 import { describeBuf } from './tools3.js';
+import { createLogin } from './login.js';
 import { attach as relayAttach, localProxy, relayStats, openPair, resetPair } from './relay.js';
 import { converse, sharedSession, resetSession, persistData, ALL_JOBS, persistJobs } from './agent.js';
 const TOKEN = globalThis.__HUBKEYS?.webtoken || '';
 const ROOT = process.env.HUB_WORK;
 const PORT = Number(process.env.SERVER_PORT || process.env.PORT || 25619);
+const LOGIN = createLogin({ ROOT, TOKEN });
 // What a turn costs in prompt bytes: the system prompt (persona, tool index, memory block) and the tool
 // schema the model is sent, split the way Hermes prints with `prompt-size`.
 async function promptBytes() {
@@ -92,14 +94,22 @@ document.getElementById('dn2').onclick=async()=>{let pu='',pj='';try{const r=awa
  const text=pj?('Live view me mera kaam ho gaya. Job #'+pj+' ka result batao, aur page '+pu+' par jo dikhe wahi likho.'):('Live view me mera kaam ho gaya. Page: '+pu+' par aage badho aur jo dikhe wahi batao.');
  await post('/api/send',{text:text,mode:'auto'});s.textContent='Bhej diya'};
 </script>`;
-const PAGE = `<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>AI Hub</title>
+const PAGE = `<!doctype html><html lang=hi><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Arotron</title>
+<link rel=manifest href="/manifest.webmanifest">
+<meta name=theme-color content="#0f1115">
+<meta name=application-name content="Arotron">
+<meta name=apple-mobile-web-app-capable content="yes">
+<meta name=apple-mobile-web-app-status-bar-style content="black-translucent">
+<meta name=apple-mobile-web-app-title content="Arotron">
+<link rel=apple-touch-icon href="/icon-192.png">
+<link rel=icon type="image/png" href="/icon-192.png">
 <style>*{box-sizing:border-box}body{margin:0;font:15px system-ui;background:#0f1115;color:#e6e6e6;display:flex;flex-direction:column;height:100vh}
 header{padding:10px 14px;background:#161a22;display:flex;gap:10px;align-items:center}header b{flex:1}
 #log{flex:1;overflow:auto;padding:14px}.m{max-width:760px;margin:8px auto;padding:10px 12px;border-radius:10px;white-space:pre-wrap;word-break:break-word}
 .u{background:#25406b}.a{background:#1d222c}.t{background:#14171d;color:#9aa4b5;font:12px monospace}
 form{display:flex;gap:8px;padding:10px;background:#161a22}textarea{flex:1;height:56px;border-radius:8px;border:0;padding:8px;background:#0f1115;color:#fff;font:inherit}
 button,select{border:0;border-radius:8px;padding:0 14px;background:#2f6fed;color:#fff;font:inherit}button.s{background:#6b2f2f}select{background:#2a2f3a}</style></head><body>
-<header><b>AI Hub</b><span id=ph style="font:12px monospace;color:#9aa4b5"></span><button class=s id=stop type=button>Stop</button></header>
+<header><b>Arotron</b><span id=ph style="font:12px monospace;color:#9aa4b5"></span><button class=s id=install type=button style="display:none">Install</button><button class=s id=stop type=button>Stop</button></header>
 <div id=log></div><form id=f><textarea id=q placeholder="Baat karo ya kaam bolo..." autofocus></textarea><button>Send</button></form>
 <script>
 const log=document.getElementById('log'),q=document.getElementById('q');
@@ -123,10 +133,29 @@ document.getElementById('f').onsubmit=async e=>{e.preventDefault();const t=q.val
  await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t,mode:'auto'})});};
 q.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();document.getElementById('f').requestSubmit()}});
 document.getElementById('stop').onclick=()=>fetch('/api/stop',{method:'POST'});
+// Installable app (Add to home screen): the shell is cached, so the page opens offline and says so
+// instead of showing a browser error. Chat itself is always fetched live and never cached.
+if ('serviceWorker' in navigator) { addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); }); }
+let installEvt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; const b = document.getElementById('install'); if (b) b.style.display = 'inline-block'; });
+document.addEventListener('click', (e) => { if (e.target && e.target.id === 'install' && installEvt) { installEvt.prompt(); installEvt = null; e.target.style.display = 'none'; } });
 </script></body></html>`;
 const HANDLER = async (req, res) => {
   const u = new URL(req.url, 'http://x');
   try { if (!globalThis.__HUBPUBLIC && req.headers.host) globalThis.__HUBPUBLIC = 'http://' + req.headers.host; } catch {}
+  // The installable app shell: manifest, icons, service worker and the offline page. These four carry
+  // no private data (the page itself still needs the cookie), and a service worker has to be fetchable
+  // from the origin root to control the page, so they are served before the gate on purpose.
+  if (u.pathname === '/manifest.webmanifest' || u.pathname === '/sw.js' || u.pathname === '/icon-192.png' || u.pathname === '/icon-512.png' || u.pathname === '/offline.html') {
+    const f = path.join(process.cwd(), 'pwa', u.pathname === '/manifest.webmanifest' ? 'manifest.webmanifest' : u.pathname.slice(1));
+    try {
+      const b = fs.readFileSync(f);
+      const ct = /webmanifest$/.test(f) ? 'application/manifest+json' : /\.js$/.test(f) ? 'text/javascript; charset=utf-8' : /\.png$/.test(f) ? 'image/png' : 'text/html; charset=utf-8';
+      res.writeHead(200, { 'Content-Type': ct, 'Cache-Control': 'no-cache', ...(u.pathname === '/sw.js' ? { 'Service-Worker-Allowed': '/' } : {}) });
+      return res.end(b);
+    } catch (e) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('not found'); }
+  }
+  if (u.pathname === '/login') return LOGIN.route(req, res, u);
   if (u.pathname === '/pwin') { const S = globalThis.__SEC; const ok = S && Date.now() < S.exp && (u.searchParams.get('t') || '') === S.tok; if (!ok) { res.writeHead(403); return res.end('link expired'); }
     if (req.method === 'POST') { let b = ''; for await (const c of req) { b += c; if (b.length > 2000) break; } const v = new URLSearchParams(b).get('p') || ''; if (v.length < 4) { res.writeHead(400); return res.end('too short'); } const { PWDIR } = await import('./browser.js'); fs.mkdirSync(PWDIR(), { recursive: true }); fs.writeFileSync(path.join(PWDIR(), S.name), v, { mode: 0o600 }); globalThis.__SEC = null; res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<p>Saved. You can close this page.</p>'); }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<meta name=viewport content="width=device-width"><form method=post style="font:18px sans-serif;padding:20px"><p>Arow: type the password for <b>' + S.name + '</b> once</p><input name=p type=password autofocus style="font-size:18px;width:100%"><p><button style="font-size:18px">Save</button></p></form>'); }
@@ -142,7 +171,7 @@ const HANDLER = async (req, res) => {
     if (eq(u.searchParams.get('lk') || '', LT.tok)) {
       req.__liveok = true;
       if (!LT.bound) LT.bound = crypto.randomBytes(18).toString('hex');
-      res.setHeader('Set-Cookie', `lv=${LT.bound}; Path=/; HttpOnly; Max-Age=600; SameSite=Lax`);
+      res.setHeader('Set-Cookie', `lv=${LT.bound}; Path=/; HttpOnly; Max-Age=3600; SameSite=Lax`);
     } else if (LT.bound && eq(lv, LT.bound)) { req.__liveok = true; }
   }
   if (u.pathname === '/phone/relay.mjs' && relayStats().pairOpen) { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end((await import('node:fs')).readFileSync(new URL('./phone/relay.mjs', import.meta.url), 'utf8')); }
@@ -185,8 +214,21 @@ const HANDLER = async (req, res) => {
   // Slack cannot send a cookie either: its event endpoint proves itself with the request signature.
   const slackOk = u.pathname === '/api/slack/events';
   const waOk = u.pathname === '/api/wa/webhook';
-  let ok = eq(cookieTok(req), TOKEN) || req.__liveok === true || gpuWorkerOk || a2aOk || cardOk || slackOk || waOk;
-  if (!ok && eq(u.searchParams.get('k') || '', TOKEN)) { res.writeHead(302, { 'Set-Cookie': `hub=${TOKEN}; Path=/; HttpOnly; Max-Age=31536000; SameSite=Lax`, Location: '/' }); return res.end(); }
+  // The hub own captcha demo page is public on purpose: it exists so the captcha path can be proved
+  // end to end on a page that prints its own verdict, and it carries no private data.
+  const captchaDemoOk = u.pathname === '/captcha-demo' || u.pathname === '/captcha-demo.svg' || u.pathname === '/captcha-demo/check';
+  let ok = eq(cookieTok(req), TOKEN) || req.__liveok === true || gpuWorkerOk || a2aOk || cardOk || slackOk || waOk || captchaDemoOk;
+  // A token in the URL is a login, not an API credential: it is accepted only on the page itself, and it
+  // sets a short-lived cookie so the token stops travelling in URLs and history. API calls use the cookie
+  // or an Authorization: Bearer header.
+  const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (!ok && bearer && eq(bearer, TOKEN)) ok = true;
+  if (!ok && !u.pathname.startsWith('/api/') && !u.pathname.startsWith('/live') && eq(u.searchParams.get('k') || '', TOKEN)) {
+    // Session length is the owner's call: a personal box can keep the login for as long as it likes
+    // (HUB_SESSION_TTL, seconds), while the default stays short.
+    const ttl = Math.max(60, Number(process.env.HUB_SESSION_TTL || 43200) || 43200);
+    res.writeHead(302, { 'Set-Cookie': `hub=${TOKEN}; Path=/; HttpOnly; Max-Age=${ttl}; SameSite=Lax`, Location: '/' }); return res.end();
+  }
   if (!ok) {
     const livePath = u.pathname === '/live' || u.pathname.startsWith('/api/live/');
     const body = livePath
@@ -195,6 +237,7 @@ const HANDLER = async (req, res) => {
     res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(body);
   }
+  if (u.pathname === '/api/loginlink') return LOGIN.mint(req, res, u);
   if (u.pathname.startsWith('/api/vid/')) { const v = (globalThis.__VBUF || []).find((x) => x.name === decodeURIComponent(u.pathname.slice(9))); if (!v) { res.writeHead(404); return res.end('none'); } res.writeHead(200, { 'Content-Type': 'video/mp4' }); return res.end(v.buf); }
   if (u.pathname === '/api/tglog') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(globalThis.__TGLOG || [])); }
   if (u.pathname === '/api/relay') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(relayStats())); }
@@ -264,10 +307,13 @@ ${scheds.length ? scheds.map((x) => row([x.next || x.at || x.when || '-', String
   // page is actually sitting on the step he needs to tap.
   if (u.pathname === '/api/live/open' && req.method === 'POST') { const a = await body(req); const r = await liveOpen('chat', String(a.url || '')).catch((e) => 'error ' + e.message); res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ url: String(r || ''), size: liveSize() })); }
   if (u.pathname === '/api/live/link') {
-    const lt = crypto.randomBytes(18).toString('hex'); globalThis.__LIVETOK = { tok: lt, exp: Date.now() + 600000, bound: null };
+    // An hour, not ten minutes: the person he hands the link to may be busy, and a link that dies
+    // mid-tap is worse than a longer window (the token is still one random 18-byte value, and minting
+    // a new one kills the old one).
+    const lt = crypto.randomBytes(18).toString('hex'); globalThis.__LIVETOK = { tok: lt, exp: Date.now() + 3600_000, bound: null };
     let base = ''; try { base = fs.readFileSync((process.env.HUB_DATA || '') + '/public_url', 'utf8').trim(); } catch {}
     if (!/^https:\/\//.test(base)) base = process.env.LIVE_BASE || ('http://127.0.0.1:' + PORT);
-    res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ link: base + '/live?lk=' + lt, expires_in_s: 600 }));
+    res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ link: base + '/live?lk=' + lt, expires_in_s: 3600 }));
   }
   if (u.pathname === '/api/live/frame') { const f = await liveFrame().catch(() => null); if (!f) { res.writeHead(404, { 'X-Frame-Age': '999', 'Cache-Control': 'no-store' }); return res.end(); } const et = '"' + crypto.createHash('sha1').update(f).digest('hex').slice(0, 20) + '"'; if (req.headers['if-none-match'] === et) { res.writeHead(304, { ETag: et, 'Cache-Control': 'no-store' }); return res.end(); } res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', ETag: et, 'X-Frame-Age': String(frameAge()) }); return res.end(f); }
   if (u.pathname === '/api/live/js' && req.method === 'POST') { const a = await body(req); const r = await liveAct('js', a).catch((e) => 'error ' + e.message); res.writeHead(200); return res.end(String(r)); }
@@ -301,6 +347,66 @@ ${scheds.length ? scheds.map((x) => row([x.next || x.at || x.when || '-', String
   if (u.pathname === '/api/events') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); res.write(': hi\n\n'); clients.add(res); const ka = setInterval(() => res.write(': k\n\n'), 20000); req.on('close', () => { clients.delete(res); clearInterval(ka); }); return; }
   if (u.pathname === '/api/stats') { const { browserMode } = await import('./browser.js'); const { health } = await import('./router.js'); res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ stats: stats(), health: health(), providers: activeProviders().map((p) => p.id), browser: browserMode(), prompt_bytes: await promptBytes() })); }
   if (u.pathname === '/api/prompt-size') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(await promptBytes())); }
+  // ---- live voice page and its two endpoints ----
+  if (u.pathname === '/voice') {
+    const V = await import('./voice.js');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(V.voicePage());
+  }
+  if (u.pathname === '/api/voice/info') {
+    const V = await import('./voice.js');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ live: V.liveEnabled(), engine: V.liveEnabled() ? 'gemini-live' : 'web-speech+edge-tts' }));
+  }
+  if (u.pathname === '/api/voice/turn' && req.method === 'POST') {
+    const V = await import('./voice.js');
+    const b = await body(req);
+    const text = String(b.text || '').trim().slice(0, 2000);
+    if (!text) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'no text' })); }
+    if (!V.allow('voice:' + (session.key || 'admin'))) { res.writeHead(429, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'too many voice turns in a minute, wait a moment' })); }
+    const ac = new AbortController(); cur.add(ac);
+    const tm = setTimeout(() => ac.abort(), 120000);
+    try {
+      await session.ready;
+      const r = await converse(session, text, { origin: 'voice', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, signal: ac.signal });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ reply: String(r.reply || '').slice(0, 4000), steps: r.steps || 0 }));
+    } catch (e) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: String(e.message || e).slice(0, 200) }));
+    } finally { clearTimeout(tm); cur.delete(ac); }
+  }
+  // Speech to text for the voice page when the browser has no Web Speech API (and for a phone whose
+  // browser has none). The audio is read, sent to Groq whisper once, and thrown away: nothing is
+  // written to disk. 8 MB is about a minute of opus, which is all a spoken turn should be.
+  if (u.pathname === '/api/voice/stt' && req.method === 'POST') {
+    const V = await import('./voice.js');
+    if (!V.allow('stt:' + (session.key || 'admin'), 20)) { res.writeHead(429, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'too many recordings in a minute, wait a moment' })); }
+    const chunks = []; let n = 0;
+    for await (const c of req) { n += c.length; if (n > 8 * 1024 * 1024) { res.writeHead(413, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'recording too long (8 MB max)' })); } chunks.push(c); }
+    const buf = Buffer.concat(chunks);
+    if (buf.length < 800) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'no audio' })); }
+    const ct = String(req.headers['content-type'] || 'audio/webm').split(';')[0].trim();
+    const ext = /ogg/.test(ct) ? 'ogg' : /mp4|m4a|aac/.test(ct) ? 'm4a' : /mpeg|mp3/.test(ct) ? 'mp3' : /wav/.test(ct) ? 'wav' : 'webm';
+    try {
+      const T = await import('./tools3.js');
+      const text = String(await T.transcribeBuf(buf, 'turn.' + ext)).trim();
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(/^error:/.test(text) ? { error: text.slice(0, 200) } : { text: text.slice(0, 2000), bytes: buf.length }));
+    } catch (e) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: String(e.message || e).slice(0, 200) }));
+    }
+  }
+  if (u.pathname === '/api/voice/tts' && req.method === 'POST') {
+    const V = await import('./voice.js');
+    const b = await body(req);
+    if (!V.allow('voicetts:' + (session.key || 'admin'), 30)) { res.writeHead(429); return res.end('too many'); }
+    const mp3 = await V.ttsMp3(String(b.text || ''));
+    if (!mp3) { res.writeHead(503, { 'Content-Type': 'text/plain' }); return res.end('tts unavailable'); }
+    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': mp3.length, 'Cache-Control': 'no-store' });
+    return res.end(mp3);
+  }
   if (u.pathname === '/status') { const { health } = await import('./router.js'); const h = health(); res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(h.map((x) => `${x.id} key=${x.has_key ? 'yes' : 'MISSING'} model=${x.model || '-'} ok=${x.ok} fail=${x.fail}${x.cooling_s ? ' cooling=' + x.cooling_s + 's' : ''} lastOk=${x.last_ok || '-'}${x.last_err ? ' lastErr=' + x.last_err : ''}${x.last_req ? ' size=' + x.last_req.size + (x.last_req.cap ? '/' + x.last_req.cap : '') + (x.last_req.skipped ? ' SKIPPED' : '') : ''}`).join('\n') + '\n'); }
   // ---- GPU queue: the hub enqueues, a Colab notebook (the T4) claims and runs, the result comes back.
   // Worker auth is its own token (data/gputoken, loaded into __HUBKEYS at boot) so the owner's web token
@@ -362,7 +468,41 @@ ${scheds.length ? scheds.map((x) => row([x.next || x.at || x.when || '-', String
     const r = await A.receivePeer({ from: b.from, text: b.text }).catch((e) => ({ error: String(e.message || e).slice(0, 200) }));
     return json2(r);
   }
-  if (u.pathname === '/api/exec' && req.method === 'POST') { // owner-only shell (this whole server is token-gated); used for maintenance and probes
+  // A captcha the hub serves itself. Public demo pages either rate-limit this box IP or never print a
+  // verdict, and row 24 needs a page that says accepted or rejected in its own words.
+  if (u.pathname === '/captcha-demo' || u.pathname === '/captcha-demo.svg' || u.pathname === '/captcha-demo/check') {
+    const demo = globalThis.__CAPDEMO || (globalThis.__CAPDEMO = new Map());
+    const pick = (n) => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const b = crypto.randomBytes(n); let out = ''; for (let i = 0; i < n; i++) out += A[b[i] % A.length]; return out; };
+    if (u.pathname === '/captcha-demo.svg') {
+      const t = String(u.searchParams.get('t') || '').slice(0, 40);
+      const code = String(demo.get(t) || '');
+      const glyphs = [10, 46, 82, 118, 154].map((v, i) => '<text x="' + v + '" y="' + (28 + (i % 2) * 6) + '" font-family="monospace" font-size="26" fill="#123" transform="rotate(' + (i % 2 ? 8 : -7) + ' ' + (v + 10) + ' 24)">' + (code[i] || '') + '</text>').join('');
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><rect width="200" height="60" fill="#eef2f7"/><path d="M0 40 Q 50 10 100 42 T 200 30" stroke="#9ab" fill="none"/><path d="M0 22 Q 60 55 120 18 T 200 40" stroke="#c9d" fill="none"/>' + glyphs + '</svg>';
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+      return res.end(svg);
+    }
+    if (u.pathname === '/captcha-demo/check') {
+      const raw = await new Promise((r) => { let acc = ''; req.on('data', (c) => { acc += c; if (acc.length > 4000) req.destroy(); }); req.on('end', () => r(acc)); req.on('error', () => r('')); });
+      const f = new URLSearchParams(raw);
+      const t = String(f.get('t') || '');
+      const given = String(f.get('captcha_code') || '').trim().toUpperCase();
+      const want = String(demo.get(t) || '');
+      demo.delete(t);
+      const good = Boolean(want) && given === want;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end('<!doctype html><meta charset=utf-8><title>captcha demo</title><body style="font:17px system-ui;padding:28px"><h2>' + (good ? 'ACCEPTED' : 'REJECTED') + '</h2><p>answer given: ' + (given || '(none)') + '</p><p><a href="/captcha-demo">try again</a></p></body>');
+    }
+    const t = pick(8);
+    demo.set(t, pick(5));
+    if (demo.size > 200) demo.delete(demo.keys().next().value);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end('<!doctype html><meta charset=utf-8><title>captcha demo</title><body style="font:17px system-ui;padding:28px"><h2>Type the characters in the picture</h2><form method="POST" action="/captcha-demo/check"><input type="hidden" name="t" value="' + t + '"><img id="captchaImg" alt="captcha" src="/captcha-demo.svg?t=' + t + '" width="200" height="60"><br><br><label>Code <input id="captcha_code" name="captcha_code" autocomplete="off"></label> <button type="submit">Submit</button></form></body>');
+  }
+  if (u.pathname === '/api/exec' && req.method === 'POST') {
+    // Owner shell. It is a remote command runner behind one token, so it is OFF unless the owner turns it on
+    // with HUB_EXEC_ON=1; the rest of the hub keeps working without it.
+    if (String(process.env.HUB_EXEC_ON || '') !== '1') { res.writeHead(403, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'exec is off: set HUB_EXEC_ON=1 to enable it' })); }
+    // owner-only shell (this whole server is token-gated); used for maintenance and probes
     const { cmd, timeout } = await body(req); const cp = await import('node:child_process');
     globalThis.__EXEC_GRACE_UNTIL = Date.now() + 180000; // a job must survive a maintenance command
     const r = await new Promise((done) => cp.exec(String(cmd || '').slice(0, 4000), { timeout: Math.min(Number(timeout) || 30000, 120000), maxBuffer: 8e6, cwd: ROOT, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (e, so, se) => done({ code: e?.code ?? 0, so: String(so || ''), se: String(se || '') })));
@@ -544,7 +684,11 @@ const SRV = http.createServer((req, res) => {
     try { if (!res.headersSent) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'route failed: ' + String((e && e.message) || e).slice(0, 200) })); } } catch {}
   });
 });
-SRV.listen(PORT, '0.0.0.0', () => console.log('web up on', PORT));
+// Bind loopback unless the owner names a host: a token-gated panel on 0.0.0.0 is reachable from anywhere
+// the machine is, and the panel route needs that only when he is away from the box. HUB_HTTP_HOST=0.0.0.0
+// restores the old behaviour explicitly.
+const LISTEN_HOST = String(process.env.HUB_HTTP_HOST || '127.0.0.1').trim() || '127.0.0.1';
+SRV.listen(PORT, LISTEN_HOST, () => console.log('web up on ' + LISTEN_HOST + ':' + PORT));
 relayAttach(SRV, () => (globalThis.__HUBKEYS || {}).relaytoken || '');
 if ((globalThis.__HUBKEYS || {}).relaylocal) { localProxy(18080); console.log('relay local proxy on 127.0.0.1:18080'); }
 
